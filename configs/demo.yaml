@@ -1,0 +1,33 @@
+logfile: taskmaster.log
+programs:
+  sleeper:
+    cmd: "/bin/sleep 60"
+    numprocs: 1
+    umask: "022"
+    workingdir: /tmp
+    autostart: true
+    autorestart: unexpected
+    exitcodes:
+      - 0
+      - 2
+    startretries: 3
+    starttime: 1
+    stopsignal: TERM
+    stoptime: 10
+    stdout: discard
+    stderr: discard
+    env:
+      STARTED_BY: taskmaster
+      ANSWER: 42
+  hello:
+    cmd: "/bin/echo hello-from-taskmaster"
+    numprocs: 1
+    autostart: true
+    autorestart: never
+    exitcodes: 0
+    startretries: 3
+    starttime: 0
+    stopsignal: TERM
+    stoptime: 5
+    stdout: /tmp/taskmaster-hello.out
+    stderr: discard

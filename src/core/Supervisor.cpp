@@ -55,14 +55,15 @@ void	Supervisor::startProgram(const ProgramConfig &program)
 	process.starttime = program.starttime;
 	process.started_at = std::chrono::steady_clock::now();
 	_processes.push_back(process);
-	if (process.starttime == 0)
-	{
-		_processes.back().state = ProcessState::Running;
-		_logger.info("entered RUNNING " + process.name);
-	}
 	std::ostringstream	line;
 	line << "started " << process.name << " pid=" << process.pid;
 	_logger.info(line.str());
+	if (process.starttime == 0)
+	{
+		_processes.back().state = ProcessState::Running;
+		_logger.info("entered RUNNING " + process.name
+			+ " pid=" + std::to_string(process.pid));
+	}
 }
 
 void	Supervisor::startAutostart(void)
