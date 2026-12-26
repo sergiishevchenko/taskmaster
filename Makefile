@@ -14,7 +14,8 @@ ifeq ($(UNAME_S),Darwin)
 endif
 
 SRCS		= src/main.cpp \
-			  src/config/Config.cpp
+			  src/config/Config.cpp \
+			  src/log/Logger.cpp
 
 OBJS		= $(SRCS:.cpp=.o)
 DEPS		= $(SRCS:.cpp=.d)
