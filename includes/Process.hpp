@@ -3,6 +3,7 @@
 
 # include "Config.hpp"
 
+# include <chrono>
 # include <string>
 # include <sys/types.h>
 
@@ -21,6 +22,8 @@ struct Process
 	bool			alive;
 	ProcessState	state;
 	int				exit_status;
+	int				starttime;
+	std::chrono::steady_clock::time_point	started_at;
 };
 
 pid_t	spawnProcess(const ProgramConfig &program);

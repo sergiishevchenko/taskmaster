@@ -23,6 +23,7 @@ class Supervisor
 		void					setupSignals(void);
 		void					startProgram(const ProgramConfig &program);
 		void					reapChildren(void);
+		void					updateStartStates(void);
 		void					handleSignal(int signo);
 		void					stopChildren(void);
 		Process					*findByPid(pid_t pid);

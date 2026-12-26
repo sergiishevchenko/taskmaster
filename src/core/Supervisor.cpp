@@ -52,7 +52,14 @@ void	Supervisor::startProgram(const ProgramConfig &program)
 	process.alive = true;
 	process.state = ProcessState::Starting;
 	process.exit_status = 0;
+	process.starttime = program.starttime;
+	process.started_at = std::chrono::steady_clock::now();
 	_processes.push_back(process);
+	if (process.starttime == 0)
+	{
+		_processes.back().state = ProcessState::Running;
+		_logger.info("entered RUNNING " + process.name);
+	}
 	std::ostringstream	line;
 	line << "started " << process.name << " pid=" << process.pid;
 	_logger.info(line.str());
@@ -99,6 +106,27 @@ void	Supervisor::reapChildren(void)
 		line << "exited " << process->name << " pid=" << pid
 			<< " status=" << process->exit_status;
 		_logger.info(line.str());
+	}
+}
+
+void	Supervisor::updateStartStates(void)
+{
+	std::chrono::steady_clock::time_point	now;
+
+	now = std::chrono::steady_clock::now();
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		Process	&process = _processes[i];
+		long	elapsed;
+
+		if (!process.alive || process.state != ProcessState::Starting)
+			continue ;
+		elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - process.started_at).count();
+		if (elapsed >= process.starttime)
+		{
+			process.state = ProcessState::Running;
+			_logger.info("entered RUNNING " + process.name + " pid=" + std::to_string(process.pid));
+		}
 	}
 }
 
@@ -164,6 +192,7 @@ void	Supervisor::run(void)
 				handleSignal(byte);
 		}
 		reapChildren();
+		updateStartStates();
 	}
 	stopChildren();
 	_logger.info("taskmaster stopped");
