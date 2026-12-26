@@ -22,7 +22,13 @@ int	main(int argc, char **argv)
 	}
 	std::cout << "logfile: " << config.logfile << std::endl;
 	for (std::size_t i = 0; i < config.programs.size(); ++i)
+	{
 		std::cout << "program: " << config.programs[i].name
-			<< " cmd=" << config.programs[i].cmd << std::endl;
+			<< " cmd=" << config.programs[i].cmd
+			<< " numprocs=" << config.programs[i].numprocs
+			<< " autostart=" << config.programs[i].autostart
+			<< " starttime=" << config.programs[i].starttime
+			<< std::endl;
+	}
 	return (0);
 }

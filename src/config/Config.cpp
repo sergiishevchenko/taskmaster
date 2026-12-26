@@ -3,6 +3,7 @@
 #include <yaml-cpp/yaml.h>
 #include <csignal>
 #include <cstdlib>
+#include <sstream>
 #include <stdexcept>
 
 static std::string	readString(const YAML::Node &node, const std::string &fallback)
@@ -37,7 +38,9 @@ static AutoRestart	readAutorestart(const YAML::Node &node)
 		return (AutoRestart::Always);
 	if (value == "never" || value == "false")
 		return (AutoRestart::Never);
-	return (AutoRestart::Unexpected);
+	if (value == "unexpected")
+		return (AutoRestart::Unexpected);
+	throw std::runtime_error("invalid autorestart value: " + value);
 }
 
 static std::vector<int>	readExitcodes(const YAML::Node &node)
@@ -92,7 +95,7 @@ static int	readStopsignal(const YAML::Node &node)
 		return (SIGUSR1);
 	if (value == "USR2")
 		return (SIGUSR2);
-	return (SIGTERM);
+	throw std::runtime_error("invalid stopsignal: " + value);
 }
 
 static void	readStdio(const YAML::Node &node, std::string &path, bool &discard)
@@ -142,6 +145,70 @@ static std::map<std::string, std::string>	readEnv(const YAML::Node &node)
 	return (env);
 }
 
+static std::vector<std::string>	splitCommand(const std::string &cmd)
+{
+	std::vector<std::string>	args;
+	std::string					current;
+	char						quote;
+	std::size_t					i;
+
+	quote = 0;
+	i = 0;
+	while (i < cmd.size())
+	{
+		if (quote)
+		{
+			if (cmd[i] == quote)
+				quote = 0;
+			else
+				current.push_back(cmd[i]);
+		}
+		else if (cmd[i] == '\'' || cmd[i] == '"')
+			quote = cmd[i];
+		else if (cmd[i] == ' ' || cmd[i] == '\t')
+		{
+			if (!current.empty())
+			{
+				args.push_back(current);
+				current.clear();
+			}
+		}
+		else
+			current.push_back(cmd[i]);
+		++i;
+	}
+	if (quote)
+		throw std::runtime_error("unterminated quote in cmd: " + cmd);
+	if (!current.empty())
+		args.push_back(current);
+	if (args.empty())
+		throw std::runtime_error("empty cmd");
+	return (args);
+}
+
+static void	validateProgram(ProgramConfig &program)
+{
+	if (program.name.empty())
+		throw std::runtime_error("program name is empty");
+	if (program.cmd.empty())
+		throw std::runtime_error(program.name + ": cmd is required");
+	program.args = splitCommand(program.cmd);
+	if (program.numprocs < 1)
+		throw std::runtime_error(program.name + ": numprocs must be >= 1");
+	if (program.starttime < 0)
+		throw std::runtime_error(program.name + ": starttime must be >= 0");
+	if (program.startretries < 0)
+		throw std::runtime_error(program.name + ": startretries must be >= 0");
+	if (program.stoptime < 0)
+		throw std::runtime_error(program.name + ": stoptime must be >= 0");
+	if (program.stopsignal < 1)
+		throw std::runtime_error(program.name + ": stopsignal is invalid");
+	if (program.exitcodes.empty())
+		throw std::runtime_error(program.name + ": exitcodes is empty");
+	if (program.has_umask && program.umask_value > 0777)
+		throw std::runtime_error(program.name + ": umask is invalid");
+}
+
 static ProgramConfig	readProgram(const std::string &name, const YAML::Node &node)
 {
 	ProgramConfig	program;
@@ -173,10 +240,17 @@ Config	loadConfig(const std::string &path)
 	root = YAML::LoadFile(path);
 	config.logfile = readString(root["logfile"], "taskmaster.log");
 	programs = root["programs"];
-	if (programs && programs.IsMap())
+	if (!programs || !programs.IsMap() || programs.size() == 0)
+		throw std::runtime_error("config must contain a programs map");
+	for (YAML::const_iterator it = programs.begin(); it != programs.end(); ++it)
 	{
-		for (YAML::const_iterator it = programs.begin(); it != programs.end(); ++it)
-			config.programs.push_back(readProgram(it->first.as<std::string>(), it->second));
+		ProgramConfig	program;
+
+		program = readProgram(it->first.as<std::string>(), it->second);
+		validateProgram(program);
+		config.programs.push_back(program);
 	}
+	if (config.logfile.empty())
+		throw std::runtime_error("logfile path is empty");
 	return (config);
 }
