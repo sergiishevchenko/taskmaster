@@ -2,9 +2,19 @@ NAME		= taskmaster
 
 CXX			= c++
 CXXFLAGS	= -Wall -Wextra -Werror -std=c++17 -Iincludes
-LDFLAGS		=
+LDFLAGS		= -lyaml-cpp
 
-SRCS		= src/main.cpp
+UNAME_S		:= $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+	YAML_PREFIX	:= $(shell brew --prefix yaml-cpp 2>/dev/null)
+	ifneq ($(YAML_PREFIX),)
+		CXXFLAGS	+= -I$(YAML_PREFIX)/include
+		LDFLAGS		+= -L$(YAML_PREFIX)/lib
+	endif
+endif
+
+SRCS		= src/main.cpp \
+			  src/config/Config.cpp
 
 OBJS		= $(SRCS:.cpp=.o)
 DEPS		= $(SRCS:.cpp=.d)
