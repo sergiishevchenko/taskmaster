@@ -1,0 +1,5 @@
+taskmaster
+*.o
+*.d
+*.log
+.DS_Store
