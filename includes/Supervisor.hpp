@@ -27,8 +27,13 @@ class Supervisor
 		void					handleExit(Process &process);
 		void					updateStartStates(void);
 		void					updateBackoff(void);
+		void					updateStopping(void);
+		void					beginStop(Process &process);
+		void					beginStopAll(void);
+		bool					anyAlive(void) const;
 		void					handleSignal(int signo);
 		void					stopChildren(void);
+		void					signalGroup(const Process &process, int signo);
 		Process					*findByPid(pid_t pid);
 		bool					isExpectedExit(const Process &process) const;
 		bool					shouldAutorestart(const Process &process) const;

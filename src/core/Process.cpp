@@ -1,5 +1,6 @@
 #include "Process.hpp"
 
+#include <csignal>
 #include <fcntl.h>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -22,8 +23,35 @@ static void	redirectFd(const std::string &path, bool discard, int target)
 		close(fd);
 }
 
+static void	resetChildSignals(void)
+{
+	signal(SIGCHLD, SIG_DFL);
+	signal(SIGINT, SIG_DFL);
+	signal(SIGTERM, SIG_DFL);
+	signal(SIGHUP, SIG_DFL);
+	signal(SIGQUIT, SIG_DFL);
+	signal(SIGPIPE, SIG_DFL);
+	signal(SIGUSR1, SIG_DFL);
+	signal(SIGUSR2, SIG_DFL);
+}
+
+static void	closeExtraFds(void)
+{
+	int	fd;
+
+	fd = 3;
+	while (fd < 256)
+	{
+		close(fd);
+		++fd;
+	}
+}
+
 static void	applyChildSetup(const ProgramConfig &program)
 {
+	if (setpgid(0, 0) < 0)
+		_exit(127);
+	resetChildSignals();
 	if (!program.workingdir.empty() && chdir(program.workingdir.c_str()) < 0)
 		_exit(127);
 	if (program.has_umask)
@@ -36,6 +64,7 @@ static void	applyChildSetup(const ProgramConfig &program)
 	}
 	redirectFd(program.stdout_path, program.stdout_discard, STDOUT_FILENO);
 	redirectFd(program.stderr_path, program.stderr_discard, STDERR_FILENO);
+	closeExtraFds();
 }
 
 pid_t	spawnProcess(const ProgramConfig &program)
@@ -55,5 +84,6 @@ pid_t	spawnProcess(const ProgramConfig &program)
 		execvp(argv[0], argv.data());
 		_exit(127);
 	}
+	setpgid(pid, pid);
 	return (pid);
 }

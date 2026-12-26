@@ -151,10 +151,12 @@ void	Supervisor::handleExit(Process &process)
 		<< " status=" << process.exit_status;
 	_logger.info(line.str());
 	process.alive = false;
-	if (!_running || process.stop_requested)
+	if (!_running || process.stop_requested
+		|| process.state == ProcessState::Stopping)
 	{
 		process.state = ProcessState::Stopped;
 		process.pid = -1;
+		_logger.info("stopped " + process.name);
 		return ;
 	}
 	if (process.state == ProcessState::Starting)
@@ -246,33 +248,82 @@ void	Supervisor::updateBackoff(void)
 	}
 }
 
-void	Supervisor::stopChildren(void)
+void	Supervisor::signalGroup(const Process &process, int signo)
+{
+	if (process.pid <= 0)
+		return ;
+	if (kill(-process.pid, signo) < 0)
+		kill(process.pid, signo);
+}
+
+void	Supervisor::beginStop(Process &process)
+{
+	process.stop_requested = true;
+	if (!process.alive)
+	{
+		process.state = ProcessState::Stopped;
+		process.pid = -1;
+		return ;
+	}
+	process.state = ProcessState::Stopping;
+	process.kill_at = std::chrono::steady_clock::now()
+		+ std::chrono::seconds(process.config.stoptime);
+	_logger.info("stopping " + process.name + " pid="
+		+ std::to_string(process.pid) + " signal="
+		+ std::to_string(process.config.stopsignal));
+	signalGroup(process, process.config.stopsignal);
+	if (process.config.stoptime == 0)
+	{
+		_logger.info("killing " + process.name + " with SIGKILL");
+		signalGroup(process, SIGKILL);
+	}
+}
+
+void	Supervisor::beginStopAll(void)
+{
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+		beginStop(_processes[i]);
+}
+
+bool	Supervisor::anyAlive(void) const
 {
 	for (std::size_t i = 0; i < _processes.size(); ++i)
 	{
-		_processes[i].stop_requested = true;
 		if (_processes[i].alive)
-			kill(_processes[i].pid, SIGTERM);
+			return (true);
 	}
-	for (int i = 0; i < 20; ++i)
-	{
-		reapChildren();
-		bool	any_alive;
+	return (false);
+}
 
-		any_alive = false;
-		for (std::size_t j = 0; j < _processes.size(); ++j)
-		{
-			if (_processes[j].alive)
-				any_alive = true;
-		}
-		if (!any_alive)
-			return ;
-		usleep(100000);
-	}
+void	Supervisor::updateStopping(void)
+{
+	std::chrono::steady_clock::time_point	now;
+
+	now = std::chrono::steady_clock::now();
 	for (std::size_t i = 0; i < _processes.size(); ++i)
 	{
-		if (_processes[i].alive)
-			kill(_processes[i].pid, SIGKILL);
+		Process	&process = _processes[i];
+
+		if (!process.alive || process.state != ProcessState::Stopping)
+			continue ;
+		if (now >= process.kill_at)
+		{
+			_logger.info("killing " + process.name + " pid="
+				+ std::to_string(process.pid) + " with SIGKILL");
+			signalGroup(process, SIGKILL);
+			process.kill_at = now + std::chrono::seconds(1);
+		}
+	}
+}
+
+void	Supervisor::stopChildren(void)
+{
+	beginStopAll();
+	while (anyAlive())
+	{
+		reapChildren();
+		updateStopping();
+		usleep(100000);
 	}
 	reapChildren();
 }
@@ -311,6 +362,7 @@ void	Supervisor::run(void)
 		reapChildren();
 		updateStartStates();
 		updateBackoff();
+		updateStopping();
 	}
 	stopChildren();
 	_logger.info("taskmaster stopped");
