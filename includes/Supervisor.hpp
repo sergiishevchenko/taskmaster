@@ -21,12 +21,18 @@ class Supervisor
 		int						_signal_pipe[2];
 		bool					_running;
 		void					setupSignals(void);
-		void					startProgram(const ProgramConfig &program);
+		void					registerPrograms(void);
+		void					spawnProcessSlot(Process &process);
 		void					reapChildren(void);
+		void					handleExit(Process &process);
 		void					updateStartStates(void);
+		void					updateBackoff(void);
 		void					handleSignal(int signo);
 		void					stopChildren(void);
 		Process					*findByPid(pid_t pid);
+		bool					isExpectedExit(const Process &process) const;
+		bool					shouldAutorestart(const Process &process) const;
+		void					enterBackoff(Process &process);
 };
 
 #endif

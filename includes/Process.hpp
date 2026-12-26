@@ -12,18 +12,25 @@ enum class ProcessState
 	Stopped,
 	Starting,
 	Running,
-	Exited
+	Backoff,
+	Stopping,
+	Exited,
+	Fatal
 };
 
 struct Process
 {
 	std::string		name;
+	ProgramConfig	config;
 	pid_t			pid;
 	bool			alive;
 	ProcessState	state;
 	int				exit_status;
-	int				starttime;
+	int				retries;
+	bool			stop_requested;
 	std::chrono::steady_clock::time_point	started_at;
+	std::chrono::steady_clock::time_point	retry_at;
+	std::chrono::steady_clock::time_point	kill_at;
 };
 
 pid_t	spawnProcess(const ProgramConfig &program);

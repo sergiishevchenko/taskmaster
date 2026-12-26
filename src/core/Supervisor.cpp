@@ -43,24 +43,48 @@ void	Supervisor::setupSignals(void)
 	sigaction(SIGTERM, &action, nullptr);
 }
 
-void	Supervisor::startProgram(const ProgramConfig &program)
+void	Supervisor::registerPrograms(void)
 {
-	Process	process;
+	for (std::size_t i = 0; i < _config.programs.size(); ++i)
+	{
+		Process	process;
 
-	process.name = program.name;
-	process.pid = spawnProcess(program);
+		process.name = _config.programs[i].name;
+		process.config = _config.programs[i];
+		process.pid = -1;
+		process.alive = false;
+		process.state = ProcessState::Stopped;
+		process.exit_status = 0;
+		process.retries = 0;
+		process.stop_requested = false;
+		_processes.push_back(process);
+	}
+}
+
+void	Supervisor::spawnProcessSlot(Process &process)
+{
+	try
+	{
+		process.pid = spawnProcess(process.config);
+	}
+	catch (const std::exception &e)
+	{
+		_logger.error(std::string("spawn failed ") + process.name + ": " + e.what());
+		enterBackoff(process);
+		return ;
+	}
 	process.alive = true;
 	process.state = ProcessState::Starting;
 	process.exit_status = 0;
-	process.starttime = program.starttime;
+	process.stop_requested = false;
 	process.started_at = std::chrono::steady_clock::now();
-	_processes.push_back(process);
 	std::ostringstream	line;
 	line << "started " << process.name << " pid=" << process.pid;
 	_logger.info(line.str());
-	if (process.starttime == 0)
+	if (process.config.starttime == 0)
 	{
-		_processes.back().state = ProcessState::Running;
+		process.state = ProcessState::Running;
+		process.retries = 0;
 		_logger.info("entered RUNNING " + process.name
 			+ " pid=" + std::to_string(process.pid));
 	}
@@ -68,10 +92,11 @@ void	Supervisor::startProgram(const ProgramConfig &program)
 
 void	Supervisor::startAutostart(void)
 {
-	for (std::size_t i = 0; i < _config.programs.size(); ++i)
+	registerPrograms();
+	for (std::size_t i = 0; i < _processes.size(); ++i)
 	{
-		if (_config.programs[i].autostart)
-			startProgram(_config.programs[i]);
+		if (_processes[i].config.autostart)
+			spawnProcessSlot(_processes[i]);
 	}
 }
 
@@ -83,6 +108,73 @@ Process	*Supervisor::findByPid(pid_t pid)
 			return (&_processes[i]);
 	}
 	return (nullptr);
+}
+
+bool	Supervisor::isExpectedExit(const Process &process) const
+{
+	for (std::size_t i = 0; i < process.config.exitcodes.size(); ++i)
+	{
+		if (process.config.exitcodes[i] == process.exit_status)
+			return (true);
+	}
+	return (false);
+}
+
+bool	Supervisor::shouldAutorestart(const Process &process) const
+{
+	if (!_running || process.stop_requested)
+		return (false);
+	if (process.config.autorestart == AutoRestart::Always)
+		return (true);
+	if (process.config.autorestart == AutoRestart::Never)
+		return (false);
+	return (!isExpectedExit(process));
+}
+
+void	Supervisor::enterBackoff(Process &process)
+{
+	process.alive = false;
+	process.pid = -1;
+	process.state = ProcessState::Backoff;
+	process.retries += 1;
+	process.retry_at = std::chrono::steady_clock::now()
+		+ std::chrono::seconds(process.retries);
+	_logger.info("entered BACKOFF " + process.name
+		+ " retry=" + std::to_string(process.retries));
+}
+
+void	Supervisor::handleExit(Process &process)
+{
+	std::ostringstream	line;
+
+	line << "exited " << process.name << " pid=" << process.pid
+		<< " status=" << process.exit_status;
+	_logger.info(line.str());
+	process.alive = false;
+	if (!_running || process.stop_requested)
+	{
+		process.state = ProcessState::Stopped;
+		process.pid = -1;
+		return ;
+	}
+	if (process.state == ProcessState::Starting)
+	{
+		_logger.error("unexpected death " + process.name
+			+ " before starttime");
+		enterBackoff(process);
+		return ;
+	}
+	process.state = ProcessState::Exited;
+	if (!isExpectedExit(process))
+		_logger.error("unexpected death " + process.name
+			+ " status=" + std::to_string(process.exit_status));
+	if (shouldAutorestart(process))
+	{
+		_logger.info("restarting " + process.name);
+		spawnProcessSlot(process);
+	}
+	else
+		process.pid = -1;
 }
 
 void	Supervisor::reapChildren(void)
@@ -97,16 +189,11 @@ void	Supervisor::reapChildren(void)
 		process = findByPid(pid);
 		if (!process)
 			continue ;
-		process->alive = false;
-		process->state = ProcessState::Exited;
 		if (WIFEXITED(status))
 			process->exit_status = WEXITSTATUS(status);
 		else if (WIFSIGNALED(status))
 			process->exit_status = 128 + WTERMSIG(status);
-		std::ostringstream	line;
-		line << "exited " << process->name << " pid=" << pid
-			<< " status=" << process->exit_status;
-		_logger.info(line.str());
+		handleExit(*process);
 	}
 }
 
@@ -122,11 +209,39 @@ void	Supervisor::updateStartStates(void)
 
 		if (!process.alive || process.state != ProcessState::Starting)
 			continue ;
-		elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - process.started_at).count();
-		if (elapsed >= process.starttime)
+		elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+			now - process.started_at).count();
+		if (elapsed >= process.config.starttime)
 		{
 			process.state = ProcessState::Running;
-			_logger.info("entered RUNNING " + process.name + " pid=" + std::to_string(process.pid));
+			process.retries = 0;
+			_logger.info("entered RUNNING " + process.name
+				+ " pid=" + std::to_string(process.pid));
+		}
+	}
+}
+
+void	Supervisor::updateBackoff(void)
+{
+	std::chrono::steady_clock::time_point	now;
+
+	now = std::chrono::steady_clock::now();
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		Process	&process = _processes[i];
+
+		if (process.state != ProcessState::Backoff)
+			continue ;
+		if (process.retries > process.config.startretries)
+		{
+			process.state = ProcessState::Fatal;
+			_logger.error("entered FATAL " + process.name);
+			continue ;
+		}
+		if (now >= process.retry_at && _running)
+		{
+			_logger.info("retrying " + process.name);
+			spawnProcessSlot(process);
 		}
 	}
 }
@@ -135,6 +250,7 @@ void	Supervisor::stopChildren(void)
 {
 	for (std::size_t i = 0; i < _processes.size(); ++i)
 	{
+		_processes[i].stop_requested = true;
 		if (_processes[i].alive)
 			kill(_processes[i].pid, SIGTERM);
 	}
@@ -194,6 +310,7 @@ void	Supervisor::run(void)
 		}
 		reapChildren();
 		updateStartStates();
+		updateBackoff();
 	}
 	stopChildren();
 	_logger.info("taskmaster stopped");
