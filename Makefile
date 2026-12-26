@@ -15,6 +15,7 @@ endif
 
 SRCS		= src/main.cpp \
 			  src/config/Config.cpp \
+			  src/core/Process.cpp \
 			  src/log/Logger.cpp
 
 OBJS		= $(SRCS:.cpp=.o)
