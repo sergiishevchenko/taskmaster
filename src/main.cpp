@@ -17,7 +17,7 @@ int	main(int argc, char **argv)
 	{
 		config = loadConfig(argv[1]);
 		Logger		logger(config.logfile);
-		Supervisor	supervisor(config, logger);
+		Supervisor	supervisor(config, logger, argv[1]);
 
 		logger.info("configuration loaded from " + std::string(argv[1]));
 		logger.info("taskmaster started");

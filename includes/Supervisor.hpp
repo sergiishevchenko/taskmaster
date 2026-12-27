@@ -5,19 +5,24 @@
 # include "Logger.hpp"
 # include "Process.hpp"
 
+# include <string>
 # include <vector>
 
 class Supervisor
 {
 	public:
-		Supervisor(const Config &config, Logger &logger);
+		Supervisor(const Config &config, Logger &logger, const std::string &config_path);
 		void	startAutostart(void);
 		void	run(void);
+		void	reloadConfig(void);
 
 	private:
 		Config					_config;
 		Logger					&_logger;
+		std::string				_config_path;
 		std::vector<Process>	_processes;
+		std::vector<ProgramConfig>	_pending_adds;
+		std::vector<bool>		_pending_starts;
 		int						_signal_pipe[2];
 		bool					_running;
 		void					setupSignals(void);
@@ -38,6 +43,16 @@ class Supervisor
 		bool					isExpectedExit(const Process &process) const;
 		bool					shouldAutorestart(const Process &process) const;
 		void					enterBackoff(Process &process);
+		void					applyReload(const Config &next);
+		void					removeProgram(const std::string &name);
+		void					updateProgramConfig(const std::string &name, const ProgramConfig &program);
+		void					queueProgramAdd(const ProgramConfig &program, bool start);
+		void					applyPendingAdds(void);
+		void					cleanupRemoved(void);
+		bool					programExists(const std::string &name) const;
+		bool					programActive(const std::string &name) const;
+		const ProgramConfig		*findProgram(const Config &config, const std::string &name) const;
+		bool					spawnChanged(const ProgramConfig &old_program, const ProgramConfig &new_program) const;
 };
 
 #endif

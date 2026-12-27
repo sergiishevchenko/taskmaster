@@ -30,6 +30,7 @@ struct Process
 	int				exit_status;
 	int				retries;
 	bool			stop_requested;
+	bool			pending_remove;
 	std::chrono::steady_clock::time_point	started_at;
 	std::chrono::steady_clock::time_point	retry_at;
 	std::chrono::steady_clock::time_point	kill_at;

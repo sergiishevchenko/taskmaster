@@ -20,8 +20,8 @@ static void	onSignal(int signo)
 		write(g_signal_fd, &byte, 1);
 }
 
-Supervisor::Supervisor(const Config &config, Logger &logger)
-	: _config(config), _logger(logger), _running(true)
+Supervisor::Supervisor(const Config &config, Logger &logger, const std::string &config_path)
+	: _config(config), _logger(logger), _config_path(config_path), _running(true)
 {
 	_signal_pipe[0] = -1;
 	_signal_pipe[1] = -1;
@@ -42,6 +42,7 @@ void	Supervisor::setupSignals(void)
 	sigaction(SIGCHLD, &action, nullptr);
 	sigaction(SIGINT, &action, nullptr);
 	sigaction(SIGTERM, &action, nullptr);
+	sigaction(SIGHUP, &action, nullptr);
 }
 
 static std::string	instanceName(const std::string &program, int index, int numprocs)
@@ -68,6 +69,7 @@ static Process	makeProcess(const ProgramConfig &program, int index)
 	process.exit_status = 0;
 	process.retries = 0;
 	process.stop_requested = false;
+	process.pending_remove = false;
 	return (process);
 }
 
@@ -354,6 +356,8 @@ void	Supervisor::handleSignal(int signo)
 {
 	if (signo == SIGCHLD)
 		reapChildren();
+	else if (signo == SIGHUP)
+		reloadConfig();
 	else if (signo == SIGINT || signo == SIGTERM)
 	{
 		_logger.info("shutdown requested");
@@ -385,7 +389,190 @@ void	Supervisor::run(void)
 		updateStartStates();
 		updateBackoff();
 		updateStopping();
+		cleanupRemoved();
+		applyPendingAdds();
 	}
 	stopChildren();
 	_logger.info("taskmaster stopped");
+}
+
+const ProgramConfig	*Supervisor::findProgram(const Config &config, const std::string &name) const
+{
+	for (std::size_t i = 0; i < config.programs.size(); ++i)
+	{
+		if (config.programs[i].name == name)
+			return (&config.programs[i]);
+	}
+	return (nullptr);
+}
+
+bool	Supervisor::spawnChanged(const ProgramConfig &old_program, const ProgramConfig &new_program) const
+{
+	if (old_program.cmd != new_program.cmd)
+		return (true);
+	if (old_program.numprocs != new_program.numprocs)
+		return (true);
+	if (old_program.env != new_program.env)
+		return (true);
+	if (old_program.workingdir != new_program.workingdir)
+		return (true);
+	if (old_program.has_umask != new_program.has_umask)
+		return (true);
+	if (old_program.has_umask && old_program.umask_value != new_program.umask_value)
+		return (true);
+	if (old_program.stdout_discard != new_program.stdout_discard)
+		return (true);
+	if (old_program.stderr_discard != new_program.stderr_discard)
+		return (true);
+	if (old_program.stdout_path != new_program.stdout_path)
+		return (true);
+	if (old_program.stderr_path != new_program.stderr_path)
+		return (true);
+	return (false);
+}
+
+bool	Supervisor::programExists(const std::string &name) const
+{
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		if (_processes[i].program_name == name)
+			return (true);
+	}
+	return (false);
+}
+
+bool	Supervisor::programActive(const std::string &name) const
+{
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		if (_processes[i].program_name != name)
+			continue ;
+		if (_processes[i].alive || _processes[i].state == ProcessState::Backoff
+			|| _processes[i].state == ProcessState::Starting
+			|| _processes[i].state == ProcessState::Running)
+			return (true);
+	}
+	return (false);
+}
+
+void	Supervisor::removeProgram(const std::string &name)
+{
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		if (_processes[i].program_name != name)
+			continue ;
+		_processes[i].pending_remove = true;
+		beginStop(_processes[i]);
+	}
+}
+
+void	Supervisor::updateProgramConfig(const std::string &name, const ProgramConfig &program)
+{
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		if (_processes[i].program_name == name)
+			_processes[i].config = program;
+	}
+}
+
+void	Supervisor::queueProgramAdd(const ProgramConfig &program, bool start)
+{
+	_pending_adds.push_back(program);
+	_pending_starts.push_back(start);
+}
+
+void	Supervisor::cleanupRemoved(void)
+{
+	std::vector<Process>	kept;
+
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		if (_processes[i].pending_remove && !_processes[i].alive)
+			continue ;
+		kept.push_back(_processes[i]);
+	}
+	_processes.swap(kept);
+}
+
+void	Supervisor::applyPendingAdds(void)
+{
+	std::vector<ProgramConfig>	adds;
+	std::vector<bool>			starts;
+
+	adds.swap(_pending_adds);
+	starts.swap(_pending_starts);
+	for (std::size_t i = 0; i < adds.size(); ++i)
+	{
+		int	count;
+
+		if (programExists(adds[i].name))
+		{
+			_pending_adds.push_back(adds[i]);
+			_pending_starts.push_back(starts[i]);
+			continue ;
+		}
+		count = adds[i].numprocs;
+		for (int n = 0; n < count; ++n)
+		{
+			_processes.push_back(makeProcess(adds[i], n));
+			if (starts[i])
+				spawnProcessSlot(_processes.back());
+		}
+	}
+}
+
+void	Supervisor::applyReload(const Config &next)
+{
+	_pending_adds.clear();
+	_pending_starts.clear();
+	for (std::size_t i = 0; i < _config.programs.size(); ++i)
+	{
+		const ProgramConfig	*updated;
+		bool				was_active;
+
+		updated = findProgram(next, _config.programs[i].name);
+		if (!updated)
+		{
+			_logger.info("reload removed " + _config.programs[i].name);
+			removeProgram(_config.programs[i].name);
+			continue ;
+		}
+		if (spawnChanged(_config.programs[i], *updated))
+		{
+			was_active = programActive(_config.programs[i].name);
+			_logger.info("reload restarted " + _config.programs[i].name);
+			removeProgram(_config.programs[i].name);
+			queueProgramAdd(*updated, updated->autostart || was_active);
+			continue ;
+		}
+		updateProgramConfig(_config.programs[i].name, *updated);
+	}
+	for (std::size_t i = 0; i < next.programs.size(); ++i)
+	{
+		if (!findProgram(_config, next.programs[i].name))
+		{
+			_logger.info("reload added " + next.programs[i].name);
+			queueProgramAdd(next.programs[i], next.programs[i].autostart);
+		}
+	}
+	_config = next;
+	cleanupRemoved();
+	applyPendingAdds();
+}
+
+void	Supervisor::reloadConfig(void)
+{
+	Config	next;
+
+	try
+	{
+		next = loadConfig(_config_path);
+	}
+	catch (const std::exception &e)
+	{
+		_logger.error(std::string("reload failed: ") + e.what());
+		return ;
+	}
+	_logger.info("configuration reloaded from " + _config_path);
+	applyReload(next);
 }
