@@ -239,6 +239,8 @@ Config	loadConfig(const std::string &path)
 
 	root = YAML::LoadFile(path);
 	config.logfile = readString(root["logfile"], "taskmaster.log");
+	config.sockfile = readString(root["sockfile"], "/tmp/taskmaster.sock");
+	config.pidfile = readString(root["pidfile"], "/tmp/taskmaster.pid");
 	programs = root["programs"];
 	if (!programs || !programs.IsMap() || programs.size() == 0)
 		throw std::runtime_error("config must contain a programs map");
@@ -252,5 +254,9 @@ Config	loadConfig(const std::string &path)
 	}
 	if (config.logfile.empty())
 		throw std::runtime_error("logfile path is empty");
+	if (config.sockfile.empty())
+		throw std::runtime_error("sockfile path is empty");
+	if (config.pidfile.empty())
+		throw std::runtime_error("pidfile path is empty");
 	return (config);
 }

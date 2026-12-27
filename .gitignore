@@ -1,4 +1,5 @@
 taskmaster
+taskmasterd
 *.o
 *.d
 *.log

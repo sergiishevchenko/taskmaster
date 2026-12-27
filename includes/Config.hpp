@@ -39,6 +39,8 @@ struct ProgramConfig
 struct Config
 {
 	std::string					logfile;
+	std::string					sockfile;
+	std::string					pidfile;
 	std::vector<ProgramConfig>	programs;
 };
 

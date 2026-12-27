@@ -14,6 +14,11 @@ class Supervisor
 		Supervisor(const Config &config, Logger &logger, const std::string &config_path);
 		void	startAutostart(void);
 		void	run(void);
+		void	prepare(void);
+		void	tick(void);
+		void	finish(void);
+		void	drainSignals(void);
+		int		signalFd(void) const;
 		bool	reloadConfig(void);
 		void	requestShutdown(void);
 		bool	isRunning(void) const;

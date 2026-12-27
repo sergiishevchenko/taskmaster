@@ -1,5 +1,4 @@
 #include "Supervisor.hpp"
-#include "Shell.hpp"
 
 #include <csignal>
 #include <fcntl.h>
@@ -363,43 +362,38 @@ void	Supervisor::handleSignal(int signo)
 		requestShutdown();
 }
 
-void	Supervisor::run(void)
+int	Supervisor::signalFd(void) const
 {
-	Shell	shell(*this);
+	return (_signal_pipe[0]);
+}
 
+void	Supervisor::drainSignals(void)
+{
+	unsigned char	byte;
+
+	while (read(_signal_pipe[0], &byte, 1) > 0)
+		handleSignal(byte);
+}
+
+void	Supervisor::prepare(void)
+{
 	setupSignals();
 	signal(SIGINT, SIG_IGN);
 	startAutostart();
-	shell.start();
-	while (_running)
-	{
-		struct pollfd	pfds[2];
-		int				ready;
+}
 
-		pfds[0].fd = _signal_pipe[0];
-		pfds[0].events = POLLIN;
-		pfds[0].revents = 0;
-		pfds[1].fd = STDIN_FILENO;
-		pfds[1].events = POLLIN;
-		pfds[1].revents = 0;
-		ready = poll(pfds, 2, 200);
-		if (ready > 0 && (pfds[0].revents & POLLIN))
-		{
-			unsigned char	byte;
+void	Supervisor::tick(void)
+{
+	reapChildren();
+	updateStartStates();
+	updateBackoff();
+	updateStopping();
+	cleanupRemoved();
+	applyPendingAdds();
+}
 
-			while (read(_signal_pipe[0], &byte, 1) > 0)
-				handleSignal(byte);
-		}
-		if (ready > 0 && (pfds[1].revents & (POLLIN | POLLHUP)))
-			shell.onInput();
-		reapChildren();
-		updateStartStates();
-		updateBackoff();
-		updateStopping();
-		cleanupRemoved();
-		applyPendingAdds();
-	}
-	shell.stop();
+void	Supervisor::finish(void)
+{
 	stopChildren();
 	_logger.info("taskmaster stopped");
 }
