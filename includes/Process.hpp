@@ -21,6 +21,8 @@ enum class ProcessState
 struct Process
 {
 	std::string		name;
+	std::string		program_name;
+	int				index;
 	ProgramConfig	config;
 	pid_t			pid;
 	bool			alive;

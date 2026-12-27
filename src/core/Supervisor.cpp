@@ -3,6 +3,7 @@
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
+#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <unistd.h>
@@ -43,21 +44,42 @@ void	Supervisor::setupSignals(void)
 	sigaction(SIGTERM, &action, nullptr);
 }
 
+static std::string	instanceName(const std::string &program, int index, int numprocs)
+{
+	std::ostringstream	name;
+
+	if (numprocs <= 1)
+		return (program);
+	name << program << ":" << std::setw(2) << std::setfill('0') << index;
+	return (name.str());
+}
+
+static Process	makeProcess(const ProgramConfig &program, int index)
+{
+	Process	process;
+
+	process.program_name = program.name;
+	process.index = index;
+	process.name = instanceName(program.name, index, program.numprocs);
+	process.config = program;
+	process.pid = -1;
+	process.alive = false;
+	process.state = ProcessState::Stopped;
+	process.exit_status = 0;
+	process.retries = 0;
+	process.stop_requested = false;
+	return (process);
+}
+
 void	Supervisor::registerPrograms(void)
 {
 	for (std::size_t i = 0; i < _config.programs.size(); ++i)
 	{
-		Process	process;
+		int	count;
 
-		process.name = _config.programs[i].name;
-		process.config = _config.programs[i];
-		process.pid = -1;
-		process.alive = false;
-		process.state = ProcessState::Stopped;
-		process.exit_status = 0;
-		process.retries = 0;
-		process.stop_requested = false;
-		_processes.push_back(process);
+		count = _config.programs[i].numprocs;
+		for (int n = 0; n < count; ++n)
+			_processes.push_back(makeProcess(_config.programs[i], n));
 	}
 }
 
