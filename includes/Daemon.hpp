@@ -17,13 +17,14 @@ struct ClientConn
 class Daemon
 {
 	public:
-		Daemon(const Config &config, Logger &logger, Supervisor &supervisor);
+		Daemon(const Config &config, Logger &logger, Supervisor &supervisor, bool nodaemon);
 		void	run(void);
 
 	private:
 		Config					_config;
 		Logger					&_logger;
 		Supervisor				&_supervisor;
+		bool					_nodaemon;
 		int						_listen_fd;
 		std::vector<ClientConn>	_clients;
 		void					daemonize(void);

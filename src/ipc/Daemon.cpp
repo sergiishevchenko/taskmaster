@@ -19,8 +19,8 @@ static void	setNonblock(int fd)
 		throw std::runtime_error("cannot set nonblocking fd");
 }
 
-Daemon::Daemon(const Config &config, Logger &logger, Supervisor &supervisor)
-	: _config(config), _logger(logger), _supervisor(supervisor), _listen_fd(-1)
+Daemon::Daemon(const Config &config, Logger &logger, Supervisor &supervisor, bool nodaemon)
+	: _config(config), _logger(logger), _supervisor(supervisor), _nodaemon(nodaemon), _listen_fd(-1)
 {
 }
 
@@ -146,7 +146,8 @@ void	Daemon::readClient(std::size_t index)
 
 void	Daemon::run(void)
 {
-	daemonize();
+	if (!_nodaemon)
+		daemonize();
 	writePidfile();
 	openSocket();
 	_logger.info("taskmasterd started");

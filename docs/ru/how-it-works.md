@@ -79,16 +79,19 @@ flowchart TB
 
 ```bash
 ./taskmasterd configs/demo.yaml
+./taskmasterd -n configs/demo.yaml
 ```
 
 Последовательность запуска:
 
 1. Конфиг загружается и лог открывается ещё до daemonize, чтобы ошибки старта были видны в терминале.
-2. Double-fork, `setsid()`, stdin/stdout/stderr перенаправляются в `/dev/null`.
+2. Если нет флага `-n`: double-fork, `setsid()`, stdin/stdout/stderr перенаправляются в `/dev/null`.
 3. Pid демона пишется в `pidfile` (по умолчанию `/tmp/taskmaster.pid`).
 4. Создаётся UNIX stream socket по пути `sockfile` (по умолчанию `/tmp/taskmaster.sock`, права `0660`).
 5. `Supervisor::prepare()` запускает autostart-программы.
 6. Цикл демона опрашивает signal pipe, listen-сокет и подключённых клиентов.
+
+`-n` пропускает daemonize и оставляет `taskmasterd` на переднем плане. Сокет, pidfile и `taskmasterctl` работают так же.
 
 Клиент отправляет одну команду на строку. Демон отвечает выводом команды и строкой-терминатором `<<END>>`.
 

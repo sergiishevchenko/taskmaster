@@ -79,16 +79,19 @@ The process stays in the foreground. `Ctrl-C` does not stop it, because `SIGINT`
 
 ```bash
 ./taskmasterd configs/demo.yaml
+./taskmasterd -n configs/demo.yaml
 ```
 
 Startup sequence:
 
 1. Load config and open the log while still attached to the terminal, so startup errors remain visible.
-2. Double-fork, `setsid()`, and redirect stdin/stdout/stderr to `/dev/null`.
+2. Unless `-n` is given, double-fork, `setsid()`, and redirect stdin/stdout/stderr to `/dev/null`.
 3. Write the daemon pid to `pidfile` (default `/tmp/taskmaster.pid`).
 4. Bind a UNIX stream socket at `sockfile` (default `/tmp/taskmaster.sock`, mode `0660`).
 5. `Supervisor::prepare()` starts autostart programs.
 6. The daemon loop polls the signal pipe, the listen socket, and connected clients.
+
+`-n` skips daemonize and keeps `taskmasterd` in the foreground. The socket, pidfile, and `taskmasterctl` still work the same way.
 
 A client sends one command per line. The daemon answers with the command output and a terminator line `<<END>>`.
 

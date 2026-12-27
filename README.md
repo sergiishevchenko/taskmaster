@@ -52,11 +52,14 @@ printf 'status\nshutdown\n' | ./taskmaster configs/demo.yaml
 
 ```bash
 ./taskmasterd configs/demo.yaml
+./taskmasterd -n configs/demo.yaml
 ./taskmasterctl configs/demo.yaml status
 ./taskmasterctl configs/demo.yaml
 ```
 
 `taskmasterd` daemonizes, writes its pid to `pidfile`, and listens on `sockfile`. Startup errors are printed before daemonize, then stdin/stdout/stderr go to `/dev/null`. Events continue to go to `logfile`.
+
+`taskmasterd -n` keeps the daemon in the foreground for debugging. It still writes the pidfile, opens the socket, and accepts `taskmasterctl`.
 
 `taskmasterctl` loads the config only to find `sockfile`. Without a config path it uses `/tmp/taskmaster.sock`. Extra arguments are sent as one command. With no command it opens the `taskmasterctl>` shell. `Ctrl-D` closes the client and leaves the daemon running.
 
