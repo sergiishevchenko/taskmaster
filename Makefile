@@ -22,6 +22,7 @@ SRCS		= src/main.cpp \
 			  src/config/Config.cpp \
 			  src/core/Process.cpp \
 			  src/core/Supervisor.cpp \
+			  src/core/Command.cpp \
 			  src/log/Logger.cpp \
 			  src/shell/Shell.cpp
 
