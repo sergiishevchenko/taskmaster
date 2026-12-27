@@ -78,7 +78,7 @@ clean:
 	@printf "$(YELLOW)Objects removed$(RESET)\n"
 
 fclean: clean
-	@rm -f $(NAME) $(DAEMON) $(CLIENT)
+	@rm -f $(NAME) $(DAEMON) $(CLIENT) *.log
 	@printf "$(YELLOW)binaries removed$(RESET)\n"
 
 re: fclean all
