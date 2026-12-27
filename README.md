@@ -2,6 +2,8 @@
 
 Job-control supervisor inspired by Supervisor. It starts programs from a YAML config, keeps them alive, and exposes a control shell.
 
+Full architecture notes: [docs/en/how-it-works.md](docs/en/how-it-works.md) and [docs/ru/how-it-works.md](docs/ru/how-it-works.md).
+
 ## Build
 
 ```bash
@@ -36,7 +38,7 @@ Each program can set `cmd`, `numprocs`, `autostart`, `autorestart`, `exitcodes`,
 
 `numprocs > 1` creates instances named `program:00`, `program:01`, and so on.
 
-## Defense configs
+## Example configs
 
 - `configs/demo.yaml` — basic monitoring
 - `configs/failstart.yaml` — failed starts, `BACKOFF`, then `FATAL`
