@@ -580,7 +580,7 @@ void	Supervisor::requestShutdown(void)
 	_running = false;
 }
 
-void	Supervisor::reloadConfig(void)
+bool	Supervisor::reloadConfig(void)
 {
 	Config	next;
 
@@ -591,10 +591,11 @@ void	Supervisor::reloadConfig(void)
 	catch (const std::exception &e)
 	{
 		_logger.error(std::string("reload failed: ") + e.what());
-		return ;
+		return (false);
 	}
 	_logger.info("configuration reloaded from " + _config_path);
 	applyReload(next);
+	return (true);
 }
 
 const char	*Supervisor::stateName(ProcessState state)
@@ -769,4 +770,30 @@ std::string	Supervisor::stopTargets(const std::vector<std::string> &names)
 	}
 	waitUntilStopped(pids);
 	return (out.str());
+}
+
+std::string	Supervisor::restartTargets(const std::vector<std::string> &names)
+{
+	std::string	stopped;
+	std::string	started;
+
+	if (names.empty())
+		return ("error: restart requires a process name\n");
+	stopped = stopTargets(names);
+	started = startTargets(names);
+	return (stopped + started);
+}
+
+std::vector<std::string>	Supervisor::targetNames(void) const
+{
+	std::vector<std::string>	names;
+
+	names.push_back("all");
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		names.push_back(_processes[i].name);
+		if (_processes[i].program_name != _processes[i].name)
+			names.push_back(_processes[i].program_name);
+	}
+	return (names);
 }

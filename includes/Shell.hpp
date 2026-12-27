@@ -4,6 +4,7 @@
 # include "Supervisor.hpp"
 
 # include <string>
+# include <vector>
 
 class Shell
 {
@@ -14,6 +15,7 @@ class Shell
 		void	onInput(void);
 		void	acceptLine(char *line);
 		bool	interactive(void) const;
+		std::vector<std::string>	completionTargets(void) const;
 
 	private:
 		Supervisor	&_supervisor;

@@ -14,12 +14,14 @@ class Supervisor
 		Supervisor(const Config &config, Logger &logger, const std::string &config_path);
 		void	startAutostart(void);
 		void	run(void);
-		void	reloadConfig(void);
+		bool	reloadConfig(void);
 		void	requestShutdown(void);
 		bool	isRunning(void) const;
 		std::string	statusText(const std::vector<std::string> &names) const;
 		std::string	startTargets(const std::vector<std::string> &names);
 		std::string	stopTargets(const std::vector<std::string> &names);
+		std::string	restartTargets(const std::vector<std::string> &names);
+		std::vector<std::string>	targetNames(void) const;
 
 	private:
 		Config					_config;
