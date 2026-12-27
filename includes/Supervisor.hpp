@@ -17,6 +17,9 @@ class Supervisor
 		void	reloadConfig(void);
 		void	requestShutdown(void);
 		bool	isRunning(void) const;
+		std::string	statusText(const std::vector<std::string> &names) const;
+		std::string	startTargets(const std::vector<std::string> &names);
+		std::string	stopTargets(const std::vector<std::string> &names);
 
 	private:
 		Config					_config;
@@ -55,6 +58,10 @@ class Supervisor
 		bool					programActive(const std::string &name) const;
 		const ProgramConfig		*findProgram(const Config &config, const std::string &name) const;
 		bool					spawnChanged(const ProgramConfig &old_program, const ProgramConfig &new_program) const;
+		bool					matchesTarget(const Process &process, const std::string &name) const;
+		std::vector<Process *>	selectTargets(const std::vector<std::string> &names);
+		void					waitUntilStopped(const std::vector<pid_t> &pids);
+		static const char		*stateName(ProcessState state);
 };
 
 #endif

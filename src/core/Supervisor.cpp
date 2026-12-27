@@ -596,3 +596,177 @@ void	Supervisor::reloadConfig(void)
 	_logger.info("configuration reloaded from " + _config_path);
 	applyReload(next);
 }
+
+const char	*Supervisor::stateName(ProcessState state)
+{
+	if (state == ProcessState::Stopped)
+		return ("STOPPED");
+	if (state == ProcessState::Starting)
+		return ("STARTING");
+	if (state == ProcessState::Running)
+		return ("RUNNING");
+	if (state == ProcessState::Backoff)
+		return ("BACKOFF");
+	if (state == ProcessState::Stopping)
+		return ("STOPPING");
+	if (state == ProcessState::Exited)
+		return ("EXITED");
+	if (state == ProcessState::Fatal)
+		return ("FATAL");
+	return ("UNKNOWN");
+}
+
+bool	Supervisor::matchesTarget(const Process &process, const std::string &name) const
+{
+	if (name == "all")
+		return (true);
+	if (process.name == name || process.program_name == name)
+		return (true);
+	return (false);
+}
+
+std::vector<Process *>	Supervisor::selectTargets(const std::vector<std::string> &names)
+{
+	std::vector<Process *>	selected;
+
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		bool	match;
+
+		match = names.empty();
+		for (std::size_t n = 0; n < names.size(); ++n)
+		{
+			if (matchesTarget(_processes[i], names[n]))
+				match = true;
+		}
+		if (match)
+			selected.push_back(&_processes[i]);
+	}
+	return (selected);
+}
+
+std::string	Supervisor::statusText(const std::vector<std::string> &names) const
+{
+	std::ostringstream	out;
+	bool				found;
+
+	found = false;
+	for (std::size_t i = 0; i < _processes.size(); ++i)
+	{
+		const Process	&process = _processes[i];
+		bool			match;
+
+		match = names.empty();
+		for (std::size_t n = 0; n < names.size(); ++n)
+		{
+			if (matchesTarget(process, names[n]))
+				match = true;
+		}
+		if (!match)
+			continue ;
+		found = true;
+		out << std::left << std::setw(32) << process.name
+			<< std::setw(10) << stateName(process.state);
+		if (process.alive)
+		{
+			long	uptime;
+			long	hours;
+			long	minutes;
+			long	seconds;
+
+			uptime = std::chrono::duration_cast<std::chrono::seconds>(
+				std::chrono::steady_clock::now() - process.started_at).count();
+			hours = uptime / 3600;
+			minutes = (uptime % 3600) / 60;
+			seconds = uptime % 60;
+			out << "pid " << process.pid << ", uptime "
+				<< hours << ":" << std::setw(2) << std::setfill('0') << minutes
+				<< ":" << std::setw(2) << seconds << std::setfill(' ');
+		}
+		out << "\n";
+	}
+	if (!found)
+		return ("no such process\n");
+	return (out.str());
+}
+
+std::string	Supervisor::startTargets(const std::vector<std::string> &names)
+{
+	std::vector<Process *>	targets;
+	std::ostringstream		out;
+
+	if (names.empty())
+		return ("error: start requires a process name\n");
+	targets = selectTargets(names);
+	if (targets.empty())
+		return ("no such process\n");
+	for (std::size_t i = 0; i < targets.size(); ++i)
+	{
+		Process	&process = *targets[i];
+
+		if (process.alive || process.state == ProcessState::Backoff
+			|| process.state == ProcessState::Starting
+			|| process.state == ProcessState::Running)
+		{
+			out << process.name << ": already started\n";
+			continue ;
+		}
+		process.retries = 0;
+		process.stop_requested = false;
+		spawnProcessSlot(process);
+		out << process.name << ": started\n";
+	}
+	return (out.str());
+}
+
+void	Supervisor::waitUntilStopped(const std::vector<pid_t> &pids)
+{
+	while (true)
+	{
+		bool	any_alive;
+
+		reapChildren();
+		updateStopping();
+		any_alive = false;
+		for (std::size_t i = 0; i < _processes.size(); ++i)
+		{
+			for (std::size_t n = 0; n < pids.size(); ++n)
+			{
+				if (_processes[i].pid == pids[n] && _processes[i].alive)
+					any_alive = true;
+			}
+		}
+		if (!any_alive)
+			return ;
+		usleep(100000);
+	}
+}
+
+std::string	Supervisor::stopTargets(const std::vector<std::string> &names)
+{
+	std::vector<Process *>	targets;
+	std::vector<pid_t>		pids;
+	std::ostringstream		out;
+
+	if (names.empty())
+		return ("error: stop requires a process name\n");
+	targets = selectTargets(names);
+	if (targets.empty())
+		return ("no such process\n");
+	for (std::size_t i = 0; i < targets.size(); ++i)
+	{
+		Process	&process = *targets[i];
+
+		if (!process.alive && process.state != ProcessState::Backoff)
+		{
+			out << process.name << ": not running\n";
+			continue ;
+		}
+		if (process.alive)
+			pids.push_back(process.pid);
+		beginStop(process);
+		out << process.name << ": stopped\n";
+	}
+	waitUntilStopped(pids);
+	return (out.str());
+}

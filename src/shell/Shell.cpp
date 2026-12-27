@@ -5,7 +5,9 @@
 #include <iostream>
 #include <readline/history.h>
 #include <readline/readline.h>
+#include <sstream>
 #include <unistd.h>
+#include <vector>
 
 static Shell	*g_shell = nullptr;
 
@@ -13,6 +15,17 @@ void	shellHandleLine(char *line)
 {
 	if (g_shell)
 		g_shell->acceptLine(line);
+}
+
+static std::vector<std::string>	splitWords(const std::string &input)
+{
+	std::vector<std::string>	words;
+	std::istringstream			stream(input);
+	std::string					word;
+
+	while (stream >> word)
+		words.push_back(word);
+	return (words);
 }
 
 Shell::Shell(Supervisor &supervisor)
@@ -51,7 +64,9 @@ void	Shell::stop(void)
 
 void	Shell::acceptLine(char *line)
 {
-	std::string	input;
+	std::string					input;
+	std::vector<std::string>	words;
+	std::vector<std::string>	args;
 
 	if (!line)
 	{
@@ -61,8 +76,19 @@ void	Shell::acceptLine(char *line)
 	input = line;
 	if (!input.empty() && _interactive)
 		add_history(line);
-	if (!input.empty())
-		std::cout << "unknown command: " << input << std::endl;
+	words = splitWords(input);
+	if (!words.empty())
+	{
+		args.assign(words.begin() + 1, words.end());
+		if (words[0] == "status")
+			std::cout << _supervisor.statusText(args);
+		else if (words[0] == "start")
+			std::cout << _supervisor.startTargets(args);
+		else if (words[0] == "stop")
+			std::cout << _supervisor.stopTargets(args);
+		else
+			std::cout << "unknown command: " << words[0] << std::endl;
+	}
 	free(line);
 	if (!_interactive && _supervisor.isRunning())
 		std::cout << "taskmaster> " << std::flush;
