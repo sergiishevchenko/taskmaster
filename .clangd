@@ -1,2 +1,10 @@
 CompileFlags:
-  Add: [-std=c++17, -Iincludes]
+  Add:
+    - -std=c++17
+    - -Iincludes
+    - -I/opt/homebrew/include
+    - -I/opt/homebrew/opt/yaml-cpp/include
+    - -I/opt/homebrew/opt/readline/include
+    - -I/usr/local/include
+    - -I/usr/local/opt/yaml-cpp/include
+    - -I/usr/local/opt/readline/include
