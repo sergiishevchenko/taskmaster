@@ -1,6 +1,6 @@
 # taskmaster
 
-Job-control supervisor inspired by Supervisor. It reads a YAML config, starts the listed programs as child processes, watches whether they stay alive, and applies restart or stop policies.
+Job-control supervisor inspired by Supervisor. It is meant to run on Linux. It reads a YAML config, starts the listed programs as child processes, watches whether they stay alive, and applies restart or stop policies.
 
 `make` builds three programs:
 
@@ -12,14 +12,16 @@ Job-control supervisor inspired by Supervisor. It reads a YAML config, starts th
 
 ## Requirements
 
+Linux, plus:
+
 - C++17 compiler
 - `yaml-cpp`
 - `readline`
 
-On macOS:
+On Debian or Ubuntu:
 
 ```bash
-brew install yaml-cpp readline
+sudo apt-get install build-essential libyaml-cpp-dev libreadline-dev
 ```
 
 ## Build
