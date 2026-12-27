@@ -1,0 +1,9 @@
+logfile: taskmaster.log
+programs:
+  idle:
+    cmd: "/bin/sleep 60"
+    autostart: false
+    autorestart: never
+    starttime: 0
+    stdout: discard
+    stderr: discard

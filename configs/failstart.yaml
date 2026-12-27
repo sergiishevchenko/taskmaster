@@ -1,0 +1,10 @@
+logfile: taskmaster.log
+programs:
+  flaky:
+    cmd: "/usr/bin/false"
+    autostart: true
+    autorestart: unexpected
+    starttime: 1
+    startretries: 2
+    stdout: discard
+    stderr: discard

@@ -1,0 +1,9 @@
+logfile: taskmaster.log
+programs:
+  flood:
+    cmd: "/usr/bin/yes taskmaster-flood"
+    autostart: true
+    autorestart: never
+    starttime: 0
+    stdout: /tmp/taskmaster-flood.out
+    stderr: discard

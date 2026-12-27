@@ -1,0 +1,16 @@
+logfile: taskmaster.log
+programs:
+  keep:
+    cmd: "/bin/sleep 60"
+    autostart: true
+    autorestart: unexpected
+    starttime: 1
+    stdout: discard
+    stderr: discard
+  change:
+    cmd: "/bin/sleep 60"
+    autostart: true
+    autorestart: never
+    starttime: 1
+    stdout: discard
+    stderr: discard
