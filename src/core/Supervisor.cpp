@@ -1,4 +1,5 @@
 #include "Supervisor.hpp"
+#include "Shell.hpp"
 
 #include <csignal>
 #include <fcntl.h>
@@ -358,33 +359,39 @@ void	Supervisor::handleSignal(int signo)
 		reapChildren();
 	else if (signo == SIGHUP)
 		reloadConfig();
-	else if (signo == SIGINT || signo == SIGTERM)
-	{
-		_logger.info("shutdown requested");
-		_running = false;
-	}
+	else if (signo == SIGTERM)
+		requestShutdown();
 }
 
 void	Supervisor::run(void)
 {
+	Shell	shell(*this);
+
 	setupSignals();
+	signal(SIGINT, SIG_IGN);
 	startAutostart();
+	shell.start();
 	while (_running)
 	{
-		struct pollfd	pfd;
+		struct pollfd	pfds[2];
 		int				ready;
 
-		pfd.fd = _signal_pipe[0];
-		pfd.events = POLLIN;
-		pfd.revents = 0;
-		ready = poll(&pfd, 1, 200);
-		if (ready > 0 && (pfd.revents & POLLIN))
+		pfds[0].fd = _signal_pipe[0];
+		pfds[0].events = POLLIN;
+		pfds[0].revents = 0;
+		pfds[1].fd = STDIN_FILENO;
+		pfds[1].events = POLLIN;
+		pfds[1].revents = 0;
+		ready = poll(pfds, 2, 200);
+		if (ready > 0 && (pfds[0].revents & POLLIN))
 		{
 			unsigned char	byte;
 
 			while (read(_signal_pipe[0], &byte, 1) > 0)
 				handleSignal(byte);
 		}
+		if (ready > 0 && (pfds[1].revents & (POLLIN | POLLHUP)))
+			shell.onInput();
 		reapChildren();
 		updateStartStates();
 		updateBackoff();
@@ -392,6 +399,7 @@ void	Supervisor::run(void)
 		cleanupRemoved();
 		applyPendingAdds();
 	}
+	shell.stop();
 	stopChildren();
 	_logger.info("taskmaster stopped");
 }
@@ -558,6 +566,18 @@ void	Supervisor::applyReload(const Config &next)
 	_config = next;
 	cleanupRemoved();
 	applyPendingAdds();
+}
+
+bool	Supervisor::isRunning(void) const
+{
+	return (_running);
+}
+
+void	Supervisor::requestShutdown(void)
+{
+	if (_running)
+		_logger.info("shutdown requested");
+	_running = false;
 }
 
 void	Supervisor::reloadConfig(void)

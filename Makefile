@@ -2,7 +2,7 @@ NAME		= taskmaster
 
 CXX			= c++
 CXXFLAGS	= -Wall -Wextra -Werror -std=c++17 -Iincludes
-LDFLAGS		= -lyaml-cpp
+LDFLAGS		= -lyaml-cpp -lreadline
 
 UNAME_S		:= $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
@@ -11,13 +11,19 @@ ifeq ($(UNAME_S),Darwin)
 		CXXFLAGS	+= -I$(YAML_PREFIX)/include
 		LDFLAGS		+= -L$(YAML_PREFIX)/lib
 	endif
+	READLINE_PREFIX	:= $(shell brew --prefix readline 2>/dev/null)
+	ifneq ($(READLINE_PREFIX),)
+		CXXFLAGS	+= -I$(READLINE_PREFIX)/include
+		LDFLAGS		+= -L$(READLINE_PREFIX)/lib
+	endif
 endif
 
 SRCS		= src/main.cpp \
 			  src/config/Config.cpp \
 			  src/core/Process.cpp \
 			  src/core/Supervisor.cpp \
-			  src/log/Logger.cpp
+			  src/log/Logger.cpp \
+			  src/shell/Shell.cpp
 
 OBJS		= $(SRCS:.cpp=.o)
 DEPS		= $(SRCS:.cpp=.d)

@@ -15,6 +15,8 @@ class Supervisor
 		void	startAutostart(void);
 		void	run(void);
 		void	reloadConfig(void);
+		void	requestShutdown(void);
+		bool	isRunning(void) const;
 
 	private:
 		Config					_config;
