@@ -1,8 +1,8 @@
 # Как работает Taskmaster
 
-Taskmaster — supervisor процессов, вдохновлённый Supervisor. Он читает YAML-файл, запускает перечисленные программы как дочерние процессы, следит, живы ли они, и применяет политики перезапуска и остановки. Управлять им можно через локальный shell или, в режиме демона, через UNIX-сокет.
+Taskmaster — supervisor процессов, вдохновлённый Supervisor. Он читает YAML-файл, запускает перечисленные программы как дочерние процессы, следит, живы ли они, и применяет политики перезапуска и остановки. Управлять им можно через локальный shell или, в режиме демона, через `taskmasterctl` и UNIX-сокет.
 
-Документ описывает, как устроена реализация: supervisor, control shell, reload и цикл демона с сокетом.
+Документ описывает, как устроена реализация: supervisor, control shell, reload, демон и клиент.
 
 ## 1. Что делает проект
 
@@ -20,9 +20,10 @@ Taskmaster — supervisor процессов, вдохновлённый Supervi
 ```mermaid
 flowchart LR
   User[User] --> TaskmasterBin["taskmaster"]
-  User --> DaemonBin["taskmasterd"]
+  User --> ClientBin["taskmasterctl"]
+  ClientBin --> Socket[UnixSocket]
+  Socket --> DaemonBin["taskmasterd"]
   TaskmasterBin --> Shell[ControlShell]
-  DaemonBin --> Socket[UnixSocket]
   Shell --> CommandAPI[executeCommand]
   Socket --> CommandAPI
   CommandAPI --> Core[Supervisor]
@@ -31,27 +32,31 @@ flowchart LR
   ConfigFile[YAMLConfig] --> Core
 ```
 
-## 2. Два бинарника
+## 2. Бинарники
 
-`make` собирает две программы на общем ядре.
+`make` собирает три программы.
 
 | Бинарник | Роль | Управление |
 | --- | --- | --- |
 | `taskmaster` | Foreground supervisor | Встроенный readline shell на stdin |
 | `taskmasterd` | Supervisor-демон | UNIX domain socket |
+| `taskmasterctl` | Клиент демона | One-shot команды или интерактивный readline shell |
 
-Оба бинарника загружают один и тот же конфиг, создают `Logger` и `Supervisor`, затем входят в разные циклы событий.
+`taskmaster` и `taskmasterd` загружают один и тот же конфиг, создают `Logger` и `Supervisor`, затем входят в разные циклы событий. `taskmasterctl` читает конфиг только чтобы узнать `sockfile`, после чего говорит с уже запущенным демоном.
 
 ```mermaid
 flowchart TB
   Make[make] --> Taskmaster["./taskmaster config.yaml"]
   Make --> Taskmasterd["./taskmasterd config.yaml"]
+  Make --> Taskmasterctl["./taskmasterctl config.yaml"]
   Taskmaster --> Load[loadConfig]
   Taskmasterd --> Load
   Load --> Logger[Logger]
   Logger --> Supervisor[Supervisor]
   Supervisor --> ForegroundLoop[run with Shell]
   Supervisor --> DaemonLoop[Daemon poll loop]
+  Taskmasterctl --> ClientSock[connect sockfile]
+  ClientSock --> DaemonLoop
 ```
 
 ### 2.1 Foreground-режим: `taskmaster`
@@ -85,7 +90,21 @@ flowchart TB
 5. `Supervisor::prepare()` запускает autostart-программы.
 6. Цикл демона опрашивает signal pipe, listen-сокет и подключённых клиентов.
 
-Клиент отправляет одну команду на строку. Демон отвечает выводом команды и строкой-терминатором `<<END>>`. С демоном может говорить любой клиент UNIX-сокета, который шлёт строку и читает до `<<END>>`.
+Клиент отправляет одну команду на строку. Демон отвечает выводом команды и строкой-терминатором `<<END>>`.
+
+### 2.3 Клиент: `taskmasterctl`
+
+```bash
+./taskmasterd configs/demo.yaml
+./taskmasterctl configs/demo.yaml status
+./taskmasterctl configs/demo.yaml
+```
+
+Если первый аргумент не имя команды, он считается путём к конфигу. Клиент загружает этот файл и подключается к его `sockfile`. Без пути к конфигу используется `/tmp/taskmaster.sock`.
+
+Если дальше есть аргументы, они склеиваются в одну команду и отправляются один раз. Иначе клиент открывает интерактивный shell `taskmasterctl>` с readline, history и completion команд. `Ctrl-D` закрывает клиент и оставляет демон работать.
+
+Клиент повторяет попытки соединения до двух секунд, поэтому его можно запускать сразу после `taskmasterd`.
 
 ## 3. Структура исходников
 
@@ -93,16 +112,17 @@ flowchart TB
 includes/          публичные заголовки
 src/main.cpp       точка входа foreground
 src/main_daemon.cpp точка входа демона
+src/main_ctl.cpp   точка входа клиента
 src/config/        загрузка и проверка YAML
 src/core/          spawn, supervisor, command API
 src/log/           файловый логгер
 src/shell/         readline control shell
-src/ipc/           демон, pidfile, UNIX socket
+src/ipc/           демон, клиент, pidfile, UNIX socket
 configs/           примеры конфигурации
 docs/              документация по архитектуре
 ```
 
-Общее ядро линкуется в оба бинарника. Shell линкуется только в `taskmaster`. Код демона линкуется только в `taskmasterd`.
+Общее ядро линкуется в `taskmaster` и `taskmasterd`. Shell линкуется только в `taskmaster`. Код демона линкуется только в `taskmasterd`. Клиент линкует `Config` и свой код сокета.
 
 ```mermaid
 flowchart TB
@@ -114,6 +134,10 @@ flowchart TB
   subgraph daemon [taskmasterd]
     MainD[main_daemon.cpp]
     DaemonCpp[Daemon.cpp]
+  end
+  subgraph client [taskmasterctl]
+    MainC[main_ctl.cpp]
+    ClientCpp[Client.cpp]
   end
   subgraph shared [shared core]
     ConfigCpp[Config.cpp]
@@ -127,6 +151,10 @@ flowchart TB
   ShellCpp --> CommandCpp
   MainD --> DaemonCpp
   DaemonCpp --> CommandCpp
+  MainC --> ClientCpp
+  MainC --> ConfigCpp
+  ClientCpp --> DaemonSock[UnixSocket]
+  DaemonSock --> DaemonCpp
   CommandCpp --> SupervisorCpp
   SupervisorCpp --> ProcessCpp
   SupervisorCpp --> ConfigCpp
@@ -443,7 +471,7 @@ flowchart TD
 
 ## 11. Команды управления
 
-Ввод локального shell и ввод из сокета проходят через `executeCommand()`. Язык команд в обоих режимах один и тот же.
+Ввод локального shell, ввод `taskmasterctl` и сырой ввод из сокета проходят через `executeCommand()`. Язык команд во всех режимах один и тот же.
 
 | Команда | Поведение |
 | --- | --- |
@@ -490,7 +518,7 @@ EOF на stdin останавливает foreground supervisor.
 
 ```mermaid
 sequenceDiagram
-  participant Client as SocketClient
+  participant Client as taskmasterctl
   participant Daemon as taskmasterd
   participant API as executeCommand
   participant Sup as Supervisor

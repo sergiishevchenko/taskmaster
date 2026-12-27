@@ -1,5 +1,6 @@
 NAME		= taskmaster
 DAEMON		= taskmasterd
+CLIENT		= taskmasterctl
 
 CXX			= c++
 CXXFLAGS	= -Wall -Wextra -Werror -std=c++17 -Iincludes
@@ -36,9 +37,14 @@ DAEMON_SRCS	= src/main_daemon.cpp \
 			  src/ipc/Daemon.cpp \
 			  $(COMMON)
 
+CLIENT_SRCS	= src/main_ctl.cpp \
+			  src/ipc/Client.cpp \
+			  src/config/Config.cpp
+
 CTL_OBJS	= $(CTL_SRCS:.cpp=.o)
 DAEMON_OBJS	= $(DAEMON_SRCS:.cpp=.o)
-OBJS		= $(CTL_OBJS) $(DAEMON_OBJS)
+CLIENT_OBJS	= $(CLIENT_SRCS:.cpp=.o)
+OBJS		= $(CTL_OBJS) $(DAEMON_OBJS) $(CLIENT_OBJS)
 DEPS		= $(OBJS:.o=.d)
 
 GREEN		= \033[1;32m
@@ -46,7 +52,7 @@ YELLOW		= \033[1;33m
 CYAN		= \033[1;36m
 RESET		= \033[0m
 
-all: $(NAME) $(DAEMON)
+all: $(NAME) $(DAEMON) $(CLIENT)
 
 $(NAME): $(CTL_OBJS)
 	@printf "$(CYAN)Linking $(NAME)...$(RESET)\n"
@@ -58,6 +64,11 @@ $(DAEMON): $(DAEMON_OBJS)
 	@$(CXX) $(CXXFLAGS) $(DAEMON_OBJS) -o $(DAEMON) $(LDFLAGS)
 	@printf "$(GREEN)Ready: ./$(DAEMON)$(RESET)\n"
 
+$(CLIENT): $(CLIENT_OBJS)
+	@printf "$(CYAN)Linking $(CLIENT)...$(RESET)\n"
+	@$(CXX) $(CXXFLAGS) $(CLIENT_OBJS) -o $(CLIENT) $(CTL_LDFLAGS)
+	@printf "$(GREEN)Ready: ./$(CLIENT)$(RESET)\n"
+
 %.o: %.cpp
 	@printf "$(YELLOW)Compiling $<...$(RESET)\n"
 	@$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
@@ -67,7 +78,7 @@ clean:
 	@printf "$(YELLOW)Objects removed$(RESET)\n"
 
 fclean: clean
-	@rm -f $(NAME) $(DAEMON)
+	@rm -f $(NAME) $(DAEMON) $(CLIENT)
 	@printf "$(YELLOW)binaries removed$(RESET)\n"
 
 re: fclean all

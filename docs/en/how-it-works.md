@@ -1,8 +1,8 @@
 # How Taskmaster works
 
-Taskmaster is a job-control supervisor inspired by Supervisor. It reads a YAML file, starts the programs listed there as child processes, watches whether they stay alive, and applies restart or stop policies. A human controls it through a local shell or, in daemon mode, through a UNIX socket.
+Taskmaster is a job-control supervisor inspired by Supervisor. It reads a YAML file, starts the programs listed there as child processes, watches whether they stay alive, and applies restart or stop policies. A human controls it through a local shell or, in daemon mode, through `taskmasterctl` over a UNIX socket.
 
-This document describes how the implementation works: the supervisor, control shell, reload, and the daemon/socket loop.
+This document describes how the implementation works: the supervisor, control shell, reload, daemon, and client.
 
 ## 1. What the project does
 
@@ -20,9 +20,10 @@ At a high level Taskmaster:
 ```mermaid
 flowchart LR
   User[User] --> TaskmasterBin["taskmaster"]
-  User --> DaemonBin["taskmasterd"]
+  User --> ClientBin["taskmasterctl"]
+  ClientBin --> Socket[UnixSocket]
+  Socket --> DaemonBin["taskmasterd"]
   TaskmasterBin --> Shell[ControlShell]
-  DaemonBin --> Socket[UnixSocket]
   Shell --> CommandAPI[executeCommand]
   Socket --> CommandAPI
   CommandAPI --> Core[Supervisor]
@@ -31,27 +32,31 @@ flowchart LR
   ConfigFile[YAMLConfig] --> Core
 ```
 
-## 2. Two binaries
+## 2. Binaries
 
-`make` builds two programs from a shared core.
+`make` builds three programs.
 
 | Binary | Role | Control surface |
 | --- | --- | --- |
 | `taskmaster` | Foreground supervisor | Built-in readline shell on stdin |
 | `taskmasterd` | Daemon supervisor | UNIX domain socket |
+| `taskmasterctl` | Client for the daemon | One-shot commands or interactive readline shell |
 
-Both binaries load the same config, create a `Logger` and a `Supervisor`, then enter different event loops.
+`taskmaster` and `taskmasterd` load the same config, create a `Logger` and a `Supervisor`, then enter different event loops. `taskmasterctl` reads the config only to find `sockfile`, then talks to a running daemon.
 
 ```mermaid
 flowchart TB
   Make[make] --> Taskmaster["./taskmaster config.yaml"]
   Make --> Taskmasterd["./taskmasterd config.yaml"]
+  Make --> Taskmasterctl["./taskmasterctl config.yaml"]
   Taskmaster --> Load[loadConfig]
   Taskmasterd --> Load
   Load --> Logger[Logger]
   Logger --> Supervisor[Supervisor]
   Supervisor --> ForegroundLoop[run with Shell]
   Supervisor --> DaemonLoop[Daemon poll loop]
+  Taskmasterctl --> ClientSock[connect sockfile]
+  ClientSock --> DaemonLoop
 ```
 
 ### 2.1 Foreground mode: `taskmaster`
@@ -85,7 +90,21 @@ Startup sequence:
 5. `Supervisor::prepare()` starts autostart programs.
 6. The daemon loop polls the signal pipe, the listen socket, and connected clients.
 
-A client sends one command per line. The daemon answers with the command output and a terminator line `<<END>>`. Any UNIX-socket client that sends a line and reads until `<<END>>` can talk to the daemon.
+A client sends one command per line. The daemon answers with the command output and a terminator line `<<END>>`.
+
+### 2.3 Client: `taskmasterctl`
+
+```bash
+./taskmasterd configs/demo.yaml
+./taskmasterctl configs/demo.yaml status
+./taskmasterctl configs/demo.yaml
+```
+
+If the first argument is not a command name, it is treated as a config path. The client loads that file and connects to its `sockfile`. Without a config path, it uses `/tmp/taskmaster.sock`.
+
+If more arguments follow, they are joined into one command and sent once. Otherwise the client opens an interactive `taskmasterctl>` shell with readline, history, and command completion. `Ctrl-D` closes the client and leaves the daemon running.
+
+The client retries the connection for up to two seconds, so it can start immediately after `taskmasterd`.
 
 ## 3. Source layout
 
@@ -93,16 +112,17 @@ A client sends one command per line. The daemon answers with the command output 
 includes/          public headers
 src/main.cpp       foreground entry point
 src/main_daemon.cpp daemon entry point
+src/main_ctl.cpp   client entry point
 src/config/        YAML loader and validation
 src/core/          spawn, supervisor, command API
 src/log/           file logger
 src/shell/         readline control shell
-src/ipc/           daemon, pidfile, UNIX socket
+src/ipc/           daemon, client, pidfile, UNIX socket
 configs/           example configuration files
 docs/              architecture documentation
 ```
 
-Shared core objects are linked into both binaries. The shell is linked only into `taskmaster`. The daemon code is linked only into `taskmasterd`.
+Shared core objects are linked into `taskmaster` and `taskmasterd`. The shell is linked only into `taskmaster`. The daemon code is linked only into `taskmasterd`. The client links `Config` and its own socket code.
 
 ```mermaid
 flowchart TB
@@ -114,6 +134,10 @@ flowchart TB
   subgraph daemon [taskmasterd]
     MainD[main_daemon.cpp]
     DaemonCpp[Daemon.cpp]
+  end
+  subgraph client [taskmasterctl]
+    MainC[main_ctl.cpp]
+    ClientCpp[Client.cpp]
   end
   subgraph shared [shared core]
     ConfigCpp[Config.cpp]
@@ -127,6 +151,10 @@ flowchart TB
   ShellCpp --> CommandCpp
   MainD --> DaemonCpp
   DaemonCpp --> CommandCpp
+  MainC --> ClientCpp
+  MainC --> ConfigCpp
+  ClientCpp --> DaemonSock[UnixSocket]
+  DaemonSock --> DaemonCpp
   CommandCpp --> SupervisorCpp
   SupervisorCpp --> ProcessCpp
   SupervisorCpp --> ConfigCpp
@@ -443,7 +471,7 @@ flowchart TD
 
 ## 11. Control commands
 
-Local shell input and socket input both go through `executeCommand()`. The command language is the same in both modes.
+Local shell input, `taskmasterctl` input, and raw socket input all go through `executeCommand()`. The command language is the same in every mode.
 
 | Command | Behavior |
 | --- | --- |
@@ -490,7 +518,7 @@ The daemon accepts multiple clients. Each client has a read buffer, so a command
 
 ```mermaid
 sequenceDiagram
-  participant Client as SocketClient
+  participant Client as taskmasterctl
   participant Daemon as taskmasterd
   participant API as executeCommand
   participant Sup as Supervisor

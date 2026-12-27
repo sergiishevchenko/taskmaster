@@ -20,6 +20,16 @@ Dependencies: a C++17 compiler, `yaml-cpp`, and `readline`.
 
 The process stays in the foreground and opens the `taskmaster>` shell.
 
+Daemon and client:
+
+```bash
+./taskmasterd configs/demo.yaml
+./taskmasterctl configs/demo.yaml status
+./taskmasterctl configs/demo.yaml
+```
+
+`taskmasterctl` can also run without a config path and then uses `/tmp/taskmaster.sock`. `Ctrl-D` leaves the daemon running.
+
 ## Shell
 
 - `status [name|all]`
