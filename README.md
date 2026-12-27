@@ -1,8 +1,26 @@
 # taskmaster
 
-Job-control supervisor inspired by Supervisor. It starts programs from a YAML config, keeps them alive, and exposes a control shell.
+Job-control supervisor inspired by Supervisor. It reads a YAML config, starts the listed programs as child processes, watches whether they stay alive, and applies restart or stop policies.
 
-Full architecture notes: [docs/en/how-it-works.md](docs/en/how-it-works.md) and [docs/ru/how-it-works.md](docs/ru/how-it-works.md).
+`make` builds three programs:
+
+| Binary | Role |
+| --- | --- |
+| `taskmaster` | Foreground supervisor with a built-in control shell |
+| `taskmasterd` | Daemon supervisor that listens on a UNIX socket |
+| `taskmasterctl` | Client for a running `taskmasterd` |
+
+## Requirements
+
+- C++17 compiler
+- `yaml-cpp`
+- `readline`
+
+On macOS:
+
+```bash
+brew install yaml-cpp readline
+```
 
 ## Build
 
@@ -10,17 +28,25 @@ Full architecture notes: [docs/en/how-it-works.md](docs/en/how-it-works.md) and 
 make
 ```
 
-Dependencies: a C++17 compiler, `yaml-cpp`, and `readline`.
+Other targets: `make clean`, `make fclean`, `make re`.
 
-## Run
+## Foreground mode
 
 ```bash
 ./taskmaster configs/demo.yaml
 ```
 
-The process stays in the foreground and opens the `taskmaster>` shell.
+The process stays in the foreground and opens the `taskmaster>` shell. Programs with `autostart: true` start immediately.
 
-Daemon and client:
+`Ctrl-C` does not stop the supervisor. Stop it with `shutdown`, `quit`, `exit`, or `SIGTERM`. EOF on stdin also shuts the foreground supervisor down.
+
+If stdin is not a terminal, commands can be piped:
+
+```bash
+printf 'status\nshutdown\n' | ./taskmaster configs/demo.yaml
+```
+
+## Daemon and client
 
 ```bash
 ./taskmasterd configs/demo.yaml
@@ -28,33 +54,154 @@ Daemon and client:
 ./taskmasterctl configs/demo.yaml
 ```
 
-`taskmasterctl` can also run without a config path and then uses `/tmp/taskmaster.sock`. `Ctrl-D` leaves the daemon running.
+`taskmasterd` daemonizes, writes its pid to `pidfile`, and listens on `sockfile`. Startup errors are printed before daemonize, then stdin/stdout/stderr go to `/dev/null`. Events continue to go to `logfile`.
 
-## Shell
+`taskmasterctl` loads the config only to find `sockfile`. Without a config path it uses `/tmp/taskmaster.sock`. Extra arguments are sent as one command. With no command it opens the `taskmasterctl>` shell. `Ctrl-D` closes the client and leaves the daemon running.
 
-- `status [name|all]`
-- `start <name|all>`
-- `stop <name|all>`
-- `restart <name|all>`
-- `reload`
-- `shutdown` / `quit` / `exit`
-- `help [command]`
+```bash
+./taskmasterctl status
+./taskmasterctl configs/demo.yaml start sleeper
+./taskmasterctl configs/demo.yaml stop all
+```
 
-`SIGHUP` reloads the configuration without restarting unchanged programs. `SIGTERM` stops taskmaster.
+Stop the daemon with `taskmasterctl shutdown` or `SIGTERM`.
 
-## Config
+## Commands
 
-Each program can set `cmd`, `numprocs`, `autostart`, `autorestart`, `exitcodes`, `starttime`, `startretries`, `stopsignal`, `stoptime`, `stdout`, `stderr`, `env`, `workingdir`, and `umask`.
+The same commands work in `taskmaster`, `taskmasterctl`, and over the daemon socket.
 
-`numprocs > 1` creates instances named `program:00`, `program:01`, and so on.
+| Command | Behavior |
+| --- | --- |
+| `status [name...]` | Show every instance, or those matching a program or instance name |
+| `start <name\|all>` | Start stopped, exited, or fatal instances |
+| `stop <name\|all>` | Stop matching instances and wait until they are gone |
+| `restart <name\|all>` | Stop, then start |
+| `reload` | Reload the config file used at launch |
+| `shutdown` / `quit` / `exit` | Stop the supervisor and every child |
+| `help [command]` | List commands or describe one command |
+
+A target can be `all`, a program name such as `worker`, or an instance name such as `worker:00`.
+
+The interactive shells support readline editing, history, and completion. The first word completes command names. Later words in `taskmaster` also complete `all`, program names, and instance names.
+
+## Signals
+
+| Signal | Effect |
+| --- | --- |
+| `SIGHUP` | Reload the configuration without restarting unchanged programs |
+| `SIGTERM` | Stop the supervisor and every child |
+| `SIGINT` | Ignored by the supervisor after startup |
+
+Reload can also be requested with the `reload` command.
+
+## Configuration
+
+The config is YAML. It must contain a non-empty `programs` map. Global keys are optional.
+
+### Global keys
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `logfile` | `taskmaster.log` | Supervisor event log |
+| `sockfile` | `/tmp/taskmaster.sock` | UNIX socket used by `taskmasterd` |
+| `pidfile` | `/tmp/taskmaster.pid` | Daemon pid file |
+
+### Program keys
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `cmd` | required | Command line, split into argv without a shell |
+| `numprocs` | `1` | Number of copies to keep |
+| `autostart` | `true` | Start when the supervisor starts |
+| `autorestart` | `unexpected` | `always`, `never`, or `unexpected` |
+| `exitcodes` | `0` | Exit codes treated as expected |
+| `starttime` | `1` | Seconds a process must stay alive for a successful start |
+| `startretries` | `3` | Failed start attempts before `FATAL` |
+| `stopsignal` | `TERM` | Signal used for a graceful stop |
+| `stoptime` | `10` | Seconds to wait before `SIGKILL` |
+| `stdout` / `stderr` | discard | File path, or `discard` / `/dev/null` / empty |
+| `env` | empty | Extra environment variables |
+| `workingdir` | empty | Directory to enter before exec |
+| `umask` | unset | Octal umask, preferably quoted as `"022"` |
+
+`cmd` is not run through `/bin/sh`. Quotes are honored, so a command that needs shell syntax must name the shell explicitly.
+
+`autorestart` also accepts `true` as `always` and `false` as `never`.
+
+If `numprocs` is 1, the instance name is the program name. If `numprocs` is greater than 1, instances are named `program:00`, `program:01`, and so on.
+
+An invalid config at launch aborts startup. An invalid config on reload is rejected as a whole: running processes stay as they are.
+
+### Reload behavior
+
+- A program missing from the new file is stopped and removed.
+- If spawn fields changed (`cmd`, `numprocs`, `env`, `workingdir`, `umask`, `stdout`, `stderr`), that program is restarted.
+- If only monitor fields changed (`autostart`, `autorestart`, `exitcodes`, `starttime`, `startretries`, `stopsignal`, `stoptime`), live processes keep their pids.
+- A new program is added and started when `autostart` is true.
+
+## Process states
+
+| State | Meaning |
+| --- | --- |
+| `STOPPED` | Never started, or stopped by request |
+| `STARTING` | Spawned, waiting for `starttime` |
+| `RUNNING` | Stayed alive for `starttime` |
+| `BACKOFF` | Start failed, waiting to retry |
+| `STOPPING` | Stop requested, waiting for exit or `SIGKILL` |
+| `EXITED` | Died after a successful start and is not being restarted |
+| `FATAL` | Could not be started after `startretries` |
+
+A process that dies during `STARTING` is retried with a growing delay. After a successful `RUNNING` period, restart depends on `autorestart` and `exitcodes`. A manual `stop` does not trigger autorestart.
+
+`stop` sends `stopsignal` to the process group, waits `stoptime`, then sends `SIGKILL`.
+
+## Logging
+
+Lifecycle events are appended to `logfile`. Each line has a local timestamp, a level, and a message:
+
+```
+2026-12-27 11:11:47 INFO started sleeper pid=74295
+2026-12-27 11:11:47 ERROR unexpected death flaky before starttime
+```
+
+## Example
+
+```yaml
+logfile: taskmaster.log
+sockfile: /tmp/taskmaster.sock
+pidfile: /tmp/taskmaster.pid
+programs:
+  sleeper:
+    cmd: "/bin/sleep 60"
+    numprocs: 1
+    umask: "022"
+    workingdir: /tmp
+    autostart: true
+    autorestart: unexpected
+    exitcodes: [0, 2]
+    startretries: 3
+    starttime: 1
+    stopsignal: TERM
+    stoptime: 10
+    stdout: discard
+    stderr: discard
+    env:
+      STARTED_BY: taskmaster
+```
 
 ## Example configs
 
-- `configs/demo.yaml` — basic monitoring
+- `configs/demo.yaml` — autostart, discard/redirect, short-lived process
 - `configs/failstart.yaml` — failed starts, `BACKOFF`, then `FATAL`
-- `configs/numprocs.yaml` — four instances
-- `configs/manual.yaml` — `autostart: false`
+- `configs/numprocs.yaml` — four instances of one program
+- `configs/manual.yaml` — `autostart: false`, then `start idle`
 - `configs/flood.yaml` — large stdout redirected to a file
-- `configs/reload-a.yaml` and `configs/reload-b.yaml` — reload without changing the `keep` pid
+- `configs/reload-a.yaml` and `configs/reload-b.yaml` — reload that keeps the `keep` pid
 
-For reload, copy `reload-a.yaml` to a working file, start taskmaster, replace the file with `reload-b.yaml`, then `kill -HUP <pid>`. The `keep` process must keep the same pid.
+Reload check:
+
+1. Copy `configs/reload-a.yaml` to a working file.
+2. Start the supervisor on that working file.
+3. Replace the working file with `configs/reload-b.yaml`.
+4. Send `SIGHUP` or run `reload`.
+5. Confirm that `keep` still has the same pid, `change` was restarted, and `added` appeared.
