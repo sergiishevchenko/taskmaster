@@ -276,7 +276,16 @@ void	Supervisor::handleExit(Process &process)
 	if (shouldAutorestart(process))
 	{
 		_logger.info("restarting " + process.name);
-		spawnProcessSlot(process);
+		if (std::chrono::steady_clock::now() - process.started_at < std::chrono::seconds(1))
+		{
+			process.alive = false;
+			process.pid = -1;
+			process.retries = 0;
+			process.state = ProcessState::Backoff;
+			process.retry_at = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		}
+		else
+			spawnProcessSlot(process);
 	}
 	else
 		process.pid = -1;
