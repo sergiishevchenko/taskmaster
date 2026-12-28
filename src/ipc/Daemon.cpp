@@ -1,5 +1,6 @@
 #include "Daemon.hpp"
 #include "Command.hpp"
+#include "Privileges.hpp"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -85,6 +86,16 @@ void	Daemon::openSocket(void)
 		throw std::runtime_error("cannot listen on sockfile");
 	setNonblock(_listen_fd);
 	chmod(_config.sockfile.c_str(), 0660);
+	if (!_config.user.empty() && geteuid() == 0)
+	{
+		UserIdentity	user;
+
+		user = lookupUser(_config.user);
+		if (chown(_config.sockfile.c_str(), user.uid, user.gid) < 0)
+			throw std::runtime_error("cannot chown sockfile: " + _config.sockfile);
+		if (chown(_config.pidfile.c_str(), user.uid, user.gid) < 0)
+			throw std::runtime_error("cannot chown pidfile: " + _config.pidfile);
+	}
 }
 
 void	Daemon::reply(int fd, const std::string &text)
@@ -151,7 +162,16 @@ void	Daemon::run(void)
 	writePidfile();
 	openSocket();
 	_logger.info("taskmasterd started");
-	_supervisor.prepare();
+	try
+	{
+		_supervisor.prepare();
+	}
+	catch (const std::exception &e)
+	{
+		_logger.error(e.what());
+		removeRuntimeFiles();
+		throw ;
+	}
 	while (_supervisor.isRunning())
 	{
 		std::vector<struct pollfd>	pfds;

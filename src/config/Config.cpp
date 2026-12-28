@@ -241,6 +241,7 @@ Config	loadConfig(const std::string &path)
 	config.logfile = readString(root["logfile"], "taskmaster.log");
 	config.sockfile = readString(root["sockfile"], "/tmp/taskmaster.sock");
 	config.pidfile = readString(root["pidfile"], "/tmp/taskmaster.pid");
+	config.user = readString(root["user"], "");
 	programs = root["programs"];
 	if (!programs || !programs.IsMap() || programs.size() == 0)
 		throw std::runtime_error("config must contain a programs map");

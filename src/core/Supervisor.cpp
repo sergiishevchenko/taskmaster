@@ -1,4 +1,5 @@
 #include "Supervisor.hpp"
+#include "Privileges.hpp"
 
 #include <csignal>
 #include <fcntl.h>
@@ -25,6 +26,23 @@ Supervisor::Supervisor(const Config &config, Logger &logger, const std::string &
 {
 	_signal_pipe[0] = -1;
 	_signal_pipe[1] = -1;
+	checkPrivileges(_config);
+}
+
+void	Supervisor::checkPrivileges(const Config &config) const
+{
+	if (config.user != _config.user)
+		throw std::runtime_error("global user cannot change on reload");
+	if (!config.user.empty())
+		checkUserSwitch(lookupUser(config.user));
+}
+
+void	Supervisor::dropPrivileges(void)
+{
+	if (_config.user.empty())
+		return ;
+	switchUser(lookupUser(_config.user));
+	_logger.info("running as user " + _config.user);
 }
 
 void	Supervisor::setupSignals(void)
@@ -377,6 +395,7 @@ void	Supervisor::drainSignals(void)
 
 void	Supervisor::prepare(void)
 {
+	dropPrivileges();
 	setupSignals();
 	signal(SIGINT, SIG_IGN);
 	startAutostart();
@@ -581,6 +600,7 @@ bool	Supervisor::reloadConfig(void)
 	try
 	{
 		next = loadConfig(_config_path);
+		checkPrivileges(next);
 	}
 	catch (const std::exception &e)
 	{

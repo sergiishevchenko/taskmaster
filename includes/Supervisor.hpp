@@ -38,6 +38,8 @@ class Supervisor
 		int						_signal_pipe[2];
 		bool					_running;
 		void					setupSignals(void);
+		void					checkPrivileges(const Config &config) const;
+		void					dropPrivileges(void);
 		void					registerPrograms(void);
 		void					spawnProcessSlot(Process &process);
 		void					reapChildren(void);
