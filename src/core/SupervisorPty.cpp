@@ -87,6 +87,15 @@ std::string	Supervisor::attachTarget(const std::vector<std::string> &names)
 	targets = selectTargets(names);
 	if (targets.empty())
 		return ("no such process\n");
+	if (targets.size() > 1)
+	{
+		std::string	message;
+
+		message = "error: attach needs one instance:";
+		for (std::size_t i = 0; i < targets.size(); ++i)
+			message += " " + targets[i]->name;
+		return (message + "\n");
+	}
 	Process	&process = *targets[0];
 
 	if (!process.config.pty)
