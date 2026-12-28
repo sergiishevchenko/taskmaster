@@ -21,10 +21,32 @@ static std::string	timestampNow(void)
 	return (out.str());
 }
 
-Logger::Logger(const std::string &path)
-	: _syslog(false)
+static const char	*levelName(LogLevel level)
 {
-	_file.open(path.c_str(), std::ios::out | std::ios::app);
+	if (level == LogLevel::Debug)
+		return ("DEBUG");
+	if (level == LogLevel::Info)
+		return ("INFO");
+	if (level == LogLevel::Warn)
+		return ("WARN");
+	return ("ERROR");
+}
+
+static int	syslogPriority(LogLevel level)
+{
+	if (level == LogLevel::Debug)
+		return (LOG_DEBUG);
+	if (level == LogLevel::Info)
+		return (LOG_INFO);
+	if (level == LogLevel::Warn)
+		return (LOG_WARNING);
+	return (LOG_ERR);
+}
+
+Logger::Logger(const std::string &path)
+	: _path(path), _syslog(false), _level(LogLevel::Info)
+{
+	_file.open(_path.c_str(), std::ios::out | std::ios::app);
 	if (!_file.is_open())
 		throw std::runtime_error("cannot open log file: " + path);
 }
@@ -43,20 +65,48 @@ void	Logger::enableSyslog(void)
 	_syslog = true;
 }
 
-void	Logger::write(const std::string &level, const std::string &message)
+void	Logger::setLevel(LogLevel level)
 {
-	_file << timestampNow() << " " << level << " " << message << std::endl;
+	_level = level;
+}
+
+bool	Logger::reopen(void)
+{
+	std::ofstream	next(_path.c_str(), std::ios::out | std::ios::app);
+
+	if (!next.is_open())
+		return (false);
+	_file.close();
+	_file.swap(next);
+	return (true);
+}
+
+void	Logger::write(LogLevel level, const std::string &message)
+{
+	if (level < _level)
+		return ;
+	_file << timestampNow() << " " << levelName(level) << " " << message << std::endl;
 	_file.flush();
 	if (_syslog)
-		syslog(level == "ERROR" ? LOG_ERR : LOG_INFO, "%s", message.c_str());
+		syslog(syslogPriority(level), "%s", message.c_str());
+}
+
+void	Logger::debug(const std::string &message)
+{
+	write(LogLevel::Debug, message);
 }
 
 void	Logger::info(const std::string &message)
 {
-	write("INFO", message);
+	write(LogLevel::Info, message);
+}
+
+void	Logger::warn(const std::string &message)
+{
+	write(LogLevel::Warn, message);
 }
 
 void	Logger::error(const std::string &message)
 {
-	write("ERROR", message);
+	write(LogLevel::Error, message);
 }

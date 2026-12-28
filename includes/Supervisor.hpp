@@ -21,6 +21,7 @@ class Supervisor
 		int		signalFd(void) const;
 		bool	reloadConfig(void);
 		void	requestShutdown(void);
+		void	logCommand(const std::string &line);
 		bool	isRunning(void) const;
 		std::string	statusText(const std::vector<std::string> &names) const;
 		std::string	startTargets(const std::vector<std::string> &names);
@@ -49,6 +50,7 @@ class Supervisor
 		void					setupSignals(void);
 		void					checkPrivileges(const Config &config) const;
 		void					dropPrivileges(void);
+		void					applyLogLevel(void);
 		void					drainPty(Process &process);
 		void					closePty(Process &process);
 		void					registerPrograms(void);

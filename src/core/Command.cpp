@@ -40,6 +40,7 @@ std::string	executeCommand(Supervisor &supervisor, const std::string &line)
 	words = splitCommandLine(line);
 	if (words.empty())
 		return ("");
+	supervisor.logCommand(line);
 	args.assign(words.begin() + 1, words.end());
 	if (words[0] == "status")
 		return (supervisor.statusText(args));

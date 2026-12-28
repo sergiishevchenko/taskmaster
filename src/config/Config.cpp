@@ -245,6 +245,10 @@ Config	loadConfig(const std::string &path)
 	config.pidfile = readString(root["pidfile"], "/tmp/taskmaster.pid");
 	config.user = readString(root["user"], "");
 	config.syslog = readBool(root["syslog"], false);
+	config.loglevel = readString(root["loglevel"], "info");
+	if (config.loglevel != "debug" && config.loglevel != "info"
+		&& config.loglevel != "warn" && config.loglevel != "error")
+		throw std::runtime_error("invalid loglevel: " + config.loglevel);
 	programs = root["programs"];
 	if (!programs || !programs.IsMap() || programs.size() == 0)
 		throw std::runtime_error("config must contain a programs map");

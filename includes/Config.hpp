@@ -45,6 +45,7 @@ struct Config
 	std::string					pidfile;
 	std::string					user;
 	bool						syslog;
+	std::string					loglevel;
 	std::vector<ProgramConfig>	programs;
 };
 

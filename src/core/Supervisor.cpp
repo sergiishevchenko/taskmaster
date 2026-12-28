@@ -28,6 +28,19 @@ Supervisor::Supervisor(const Config &config, Logger &logger, const std::string &
 	_signal_pipe[0] = -1;
 	_signal_pipe[1] = -1;
 	checkPrivileges(_config);
+	applyLogLevel();
+}
+
+void	Supervisor::applyLogLevel(void)
+{
+	if (_config.loglevel == "debug")
+		_logger.setLevel(LogLevel::Debug);
+	else if (_config.loglevel == "warn")
+		_logger.setLevel(LogLevel::Warn);
+	else if (_config.loglevel == "error")
+		_logger.setLevel(LogLevel::Error);
+	else
+		_logger.setLevel(LogLevel::Info);
 }
 
 void	Supervisor::checkPrivileges(const Config &config) const
@@ -88,6 +101,7 @@ void	Supervisor::setupSignals(void)
 	sigaction(SIGINT, &action, nullptr);
 	sigaction(SIGTERM, &action, nullptr);
 	sigaction(SIGHUP, &action, nullptr);
+	sigaction(SIGUSR2, &action, nullptr);
 }
 
 static std::string	instanceName(const std::string &program, int index, int numprocs)
@@ -211,7 +225,7 @@ void	Supervisor::enterBackoff(Process &process)
 	process.retries += 1;
 	process.retry_at = std::chrono::steady_clock::now()
 		+ std::chrono::seconds(process.retries);
-	_logger.info("entered BACKOFF " + process.name
+	_logger.warn("entered BACKOFF " + process.name
 		+ " retry=" + std::to_string(process.retries));
 }
 
@@ -325,6 +339,8 @@ void	Supervisor::signalGroup(const Process &process, int signo)
 {
 	if (process.pid <= 0)
 		return ;
+	_logger.debug("signal " + std::to_string(signo) + " sent to " + process.name
+		+ " pid=" + std::to_string(process.pid));
 	if (kill(-process.pid, signo) < 0)
 		kill(process.pid, signo);
 }
@@ -381,7 +397,7 @@ void	Supervisor::updateStopping(void)
 			continue ;
 		if (now >= process.kill_at)
 		{
-			_logger.info("killing " + process.name + " pid="
+			_logger.warn("killing " + process.name + " pid="
 				+ std::to_string(process.pid) + " with SIGKILL");
 			signalGroup(process, SIGKILL);
 			process.kill_at = now + std::chrono::seconds(1);
@@ -403,12 +419,20 @@ void	Supervisor::stopChildren(void)
 
 void	Supervisor::handleSignal(int signo)
 {
+	_logger.debug("received signal " + std::to_string(signo));
 	if (signo == SIGCHLD)
 		reapChildren();
 	else if (signo == SIGHUP)
 		reloadConfig();
 	else if (signo == SIGTERM)
 		requestShutdown();
+	else if (signo == SIGUSR2)
+	{
+		if (_logger.reopen())
+			_logger.info("log file reopened");
+		else
+			_logger.error("cannot reopen log file");
+	}
 }
 
 int	Supervisor::signalFd(void) const
@@ -613,6 +637,7 @@ void	Supervisor::applyReload(const Config &next)
 		}
 	}
 	_config = next;
+	applyLogLevel();
 	cleanupRemoved();
 	applyPendingAdds();
 }
@@ -620,6 +645,11 @@ void	Supervisor::applyReload(const Config &next)
 bool	Supervisor::isRunning(void) const
 {
 	return (_running);
+}
+
+void	Supervisor::logCommand(const std::string &line)
+{
+	_logger.debug("command " + line);
 }
 
 void	Supervisor::requestShutdown(void)
