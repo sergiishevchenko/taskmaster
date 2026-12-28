@@ -26,9 +26,11 @@ class Daemon
 		Supervisor				&_supervisor;
 		bool					_nodaemon;
 		int						_listen_fd;
+		int						_pid_fd;
 		int						_attached_fd;
 		std::vector<ClientConn>	_clients;
 		void					daemonize(void);
+		void					lockPidfile(void);
 		void					writePidfile(void);
 		void					removeRuntimeFiles(void);
 		void					openSocket(void);

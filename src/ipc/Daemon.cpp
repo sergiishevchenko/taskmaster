@@ -8,12 +8,12 @@
 #include <signal.h>
 #include <cstring>
 #include <stdexcept>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
-#include <fstream>
 
 static void	setNonblock(int fd)
 {
@@ -22,7 +22,7 @@ static void	setNonblock(int fd)
 }
 
 Daemon::Daemon(const Config &config, Logger &logger, Supervisor &supervisor, bool nodaemon)
-	: _config(config), _logger(logger), _supervisor(supervisor), _nodaemon(nodaemon), _listen_fd(-1), _attached_fd(-1)
+	: _config(config), _logger(logger), _supervisor(supervisor), _nodaemon(nodaemon), _listen_fd(-1), _pid_fd(-1), _attached_fd(-1)
 {
 }
 
@@ -53,19 +53,59 @@ void	Daemon::daemonize(void)
 		close(fd);
 }
 
+static bool	socketInUse(const std::string &path)
+{
+	struct sockaddr_un	addr;
+	int					fd;
+	bool				in_use;
+
+	if (path.size() >= sizeof(addr.sun_path))
+		return (false);
+	fd = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (fd < 0)
+		return (false);
+	std::memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	std::strncpy(addr.sun_path, path.c_str(), sizeof(addr.sun_path) - 1);
+	in_use = connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0;
+	close(fd);
+	return (in_use);
+}
+
+void	Daemon::lockPidfile(void)
+{
+	if (socketInUse(_config.sockfile))
+		throw std::runtime_error("another taskmasterd is already listening on " + _config.sockfile);
+	_pid_fd = open(_config.pidfile.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW, 0644);
+	if (_pid_fd < 0)
+		throw std::runtime_error("cannot open pidfile: " + _config.pidfile);
+	fcntl(_pid_fd, F_SETFD, FD_CLOEXEC);
+	if (flock(_pid_fd, LOCK_EX | LOCK_NB) < 0)
+	{
+		close(_pid_fd);
+		_pid_fd = -1;
+		throw std::runtime_error("another taskmasterd is already running on " + _config.pidfile);
+	}
+}
+
 void	Daemon::writePidfile(void)
 {
-	std::ofstream	file(_config.pidfile.c_str());
+	std::string	pid;
 
-	if (!file.is_open())
+	pid = std::to_string(getpid()) + "\n";
+	if (ftruncate(_pid_fd, 0) < 0 || write(_pid_fd, pid.c_str(), pid.size()) < 0)
 		throw std::runtime_error("cannot write pidfile: " + _config.pidfile);
-	file << getpid() << std::endl;
 }
 
 void	Daemon::removeRuntimeFiles(void)
 {
 	unlink(_config.sockfile.c_str());
 	unlink(_config.pidfile.c_str());
+	if (_pid_fd >= 0)
+	{
+		close(_pid_fd);
+		_pid_fd = -1;
+	}
 }
 
 void	Daemon::openSocket(void)
@@ -206,10 +246,20 @@ void	Daemon::readClient(std::size_t index)
 
 void	Daemon::run(void)
 {
+	lockPidfile();
 	if (!_nodaemon)
 		daemonize();
-	writePidfile();
-	openSocket();
+	try
+	{
+		writePidfile();
+		openSocket();
+	}
+	catch (const std::exception &e)
+	{
+		_logger.error(e.what());
+		removeRuntimeFiles();
+		throw ;
+	}
 	signal(SIGPIPE, SIG_IGN);
 	_logger.info("taskmasterd started");
 	try
