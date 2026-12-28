@@ -249,6 +249,11 @@ Config	loadConfig(const std::string &path)
 	if (config.loglevel != "debug" && config.loglevel != "info"
 		&& config.loglevel != "warn" && config.loglevel != "error")
 		throw std::runtime_error("invalid loglevel: " + config.loglevel);
+	config.webhook = readString(root["webhook"], "");
+	if (!config.webhook.empty() && (config.webhook.rfind("http://", 0) != 0
+		|| config.webhook.size() <= 7
+		|| config.webhook.find_first_of(" \t\r\n") != std::string::npos))
+		throw std::runtime_error("webhook must be an http:// URL");
 	programs = root["programs"];
 	if (!programs || !programs.IsMap() || programs.size() == 0)
 		throw std::runtime_error("config must contain a programs map");

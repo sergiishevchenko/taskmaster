@@ -46,6 +46,7 @@ struct Config
 	std::string					user;
 	bool						syslog;
 	std::string					loglevel;
+	std::string					webhook;
 	std::vector<ProgramConfig>	programs;
 };
 

@@ -29,7 +29,8 @@ COMMON		= src/config/Config.cpp \
 			  src/core/Supervisor.cpp \
 			  src/core/SupervisorPty.cpp \
 			  src/core/Command.cpp \
-			  src/log/Logger.cpp
+			  src/log/Logger.cpp \
+			  src/log/Webhook.cpp
 
 CTL_SRCS	= src/main.cpp \
 			  src/core/SupervisorShell.cpp \

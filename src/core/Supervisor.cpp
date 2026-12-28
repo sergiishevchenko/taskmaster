@@ -1,5 +1,6 @@
 #include "Supervisor.hpp"
 #include "Privileges.hpp"
+#include "Webhook.hpp"
 
 #include <csignal>
 #include <fcntl.h>
@@ -229,6 +230,16 @@ void	Supervisor::enterBackoff(Process &process)
 		+ " retry=" + std::to_string(process.retries));
 }
 
+void	Supervisor::alert(const std::string &event, const Process &process)
+{
+	if (_config.webhook.empty())
+		return ;
+	if (sendWebhook(_config.webhook, event, process.name, process.exit_status))
+		_logger.debug("webhook sent for " + process.name + ": " + event);
+	else
+		_logger.error("cannot send webhook for " + process.name);
+}
+
 void	Supervisor::handleExit(Process &process)
 {
 	std::ostringstream	line;
@@ -255,8 +266,11 @@ void	Supervisor::handleExit(Process &process)
 	}
 	process.state = ProcessState::Exited;
 	if (!isExpectedExit(process))
+	{
 		_logger.error("unexpected death " + process.name
 			+ " status=" + std::to_string(process.exit_status));
+		alert("unexpected_death", process);
+	}
 	if (shouldAutorestart(process))
 	{
 		_logger.info("restarting " + process.name);
@@ -325,6 +339,7 @@ void	Supervisor::updateBackoff(void)
 		{
 			process.state = ProcessState::Fatal;
 			_logger.error("entered FATAL " + process.name);
+			alert("fatal", process);
 			continue ;
 		}
 		if (now >= process.retry_at && _running)

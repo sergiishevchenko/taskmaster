@@ -51,6 +51,7 @@ class Supervisor
 		void					checkPrivileges(const Config &config) const;
 		void					dropPrivileges(void);
 		void					applyLogLevel(void);
+		void					alert(const std::string &event, const Process &process);
 		void					drainPty(Process &process);
 		void					closePty(Process &process);
 		void					registerPrograms(void);
