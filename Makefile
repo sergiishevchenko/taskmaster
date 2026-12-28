@@ -58,7 +58,10 @@ YELLOW		= \033[1;33m
 CYAN		= \033[1;36m
 RESET		= \033[0m
 
-all: $(NAME) $(DAEMON) $(CLIENT)
+all: compile_flags.txt $(NAME) $(DAEMON) $(CLIENT)
+
+compile_flags.txt: Makefile
+	@printf '%s\n' $(CXXFLAGS) > $@
 
 $(NAME): $(CTL_OBJS)
 	@printf "$(CYAN)Linking $(NAME)...$(RESET)\n"

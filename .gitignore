@@ -5,3 +5,4 @@ taskmasterctl
 *.d
 *.log
 .DS_Store
+compile_flags.txt
