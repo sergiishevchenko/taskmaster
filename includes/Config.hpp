@@ -35,6 +35,7 @@ struct ProgramConfig
 	std::string							user;
 	mode_t								umask_value;
 	bool								has_umask;
+	bool								pty;
 };
 
 struct Config

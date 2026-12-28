@@ -114,6 +114,8 @@ static Process	makeProcess(const ProgramConfig &program, int index)
 	process.retries = 0;
 	process.stop_requested = false;
 	process.pending_remove = false;
+	process.pty_fd = -1;
+	process.output_fd = -1;
 	return (process);
 }
 
@@ -133,7 +135,8 @@ void	Supervisor::spawnProcessSlot(Process &process)
 {
 	try
 	{
-		process.pid = spawnProcess(process.config);
+		process.scrollback.clear();
+		process.pid = spawnProcess(process.config, process.pty_fd, process.output_fd);
 	}
 	catch (const std::exception &e)
 	{
@@ -219,6 +222,7 @@ void	Supervisor::handleExit(Process &process)
 		<< " status=" << process.exit_status;
 	_logger.info(line.str());
 	process.alive = false;
+	closePty(process);
 	if (!_running || process.stop_requested
 		|| process.state == ProcessState::Stopping)
 	{
@@ -429,6 +433,7 @@ void	Supervisor::prepare(void)
 
 void	Supervisor::tick(void)
 {
+	drainPtys();
 	reapChildren();
 	updateStartStates();
 	updateBackoff();
@@ -464,6 +469,8 @@ bool	Supervisor::spawnChanged(const ProgramConfig &old_program, const ProgramCon
 	if (old_program.workingdir != new_program.workingdir)
 		return (true);
 	if (old_program.user != new_program.user)
+		return (true);
+	if (old_program.pty != new_program.pty)
 		return (true);
 	if (old_program.has_umask != new_program.has_umask)
 		return (true);

@@ -229,6 +229,7 @@ static ProgramConfig	readProgram(const std::string &name, const YAML::Node &node
 	program.workingdir = readString(node["workingdir"], "");
 	program.user = readString(node["user"], "");
 	program.umask_value = readUmask(node["umask"], program.has_umask);
+	program.pty = readBool(node["pty"], false);
 	return (program);
 }
 

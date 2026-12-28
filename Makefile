@@ -25,7 +25,9 @@ endif
 COMMON		= src/config/Config.cpp \
 			  src/core/Process.cpp \
 			  src/core/Privileges.cpp \
+			  src/core/Pty.cpp \
 			  src/core/Supervisor.cpp \
+			  src/core/SupervisorPty.cpp \
 			  src/core/Command.cpp \
 			  src/log/Logger.cpp
 

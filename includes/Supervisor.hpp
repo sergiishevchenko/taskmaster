@@ -27,6 +27,8 @@ class Supervisor
 		std::string	stopTargets(const std::vector<std::string> &names);
 		std::string	restartTargets(const std::vector<std::string> &names);
 		std::vector<std::string>	targetNames(void) const;
+		std::vector<int>	ptyFds(void) const;
+		void	drainPtys(void);
 
 	private:
 		Config					_config;
@@ -40,6 +42,8 @@ class Supervisor
 		void					setupSignals(void);
 		void					checkPrivileges(const Config &config) const;
 		void					dropPrivileges(void);
+		void					drainPty(Process &process);
+		void					closePty(Process &process);
 		void					registerPrograms(void);
 		void					spawnProcessSlot(Process &process);
 		void					reapChildren(void);

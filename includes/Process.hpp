@@ -34,8 +34,11 @@ struct Process
 	std::chrono::steady_clock::time_point	started_at;
 	std::chrono::steady_clock::time_point	retry_at;
 	std::chrono::steady_clock::time_point	kill_at;
+	int				pty_fd;
+	int				output_fd;
+	std::string		scrollback;
 };
 
-pid_t	spawnProcess(const ProgramConfig &program);
+pid_t	spawnProcess(const ProgramConfig &program, int &pty_fd, int &output_fd);
 
 #endif

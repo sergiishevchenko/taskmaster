@@ -3,6 +3,17 @@
 
 #include <poll.h>
 #include <unistd.h>
+#include <vector>
+
+static struct pollfd	readableFd(int fd)
+{
+	struct pollfd	pfd;
+
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	return (pfd);
+}
 
 void	Supervisor::run(void)
 {
@@ -12,16 +23,16 @@ void	Supervisor::run(void)
 	shell.start();
 	while (_running)
 	{
-		struct pollfd	pfds[2];
-		int				ready;
+		std::vector<struct pollfd>	pfds;
+		std::vector<int>			ptys;
+		int							ready;
 
-		pfds[0].fd = _signal_pipe[0];
-		pfds[0].events = POLLIN;
-		pfds[0].revents = 0;
-		pfds[1].fd = STDIN_FILENO;
-		pfds[1].events = POLLIN;
-		pfds[1].revents = 0;
-		ready = poll(pfds, 2, 200);
+		pfds.push_back(readableFd(_signal_pipe[0]));
+		pfds.push_back(readableFd(STDIN_FILENO));
+		ptys = ptyFds();
+		for (std::size_t i = 0; i < ptys.size(); ++i)
+			pfds.push_back(readableFd(ptys[i]));
+		ready = poll(pfds.data(), pfds.size(), 200);
 		if (ready > 0 && (pfds[0].revents & POLLIN))
 			drainSignals();
 		if (ready > 0 && (pfds[1].revents & (POLLIN | POLLHUP)))

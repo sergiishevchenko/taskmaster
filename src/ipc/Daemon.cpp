@@ -193,6 +193,18 @@ void	Daemon::run(void)
 			pfd.revents = 0;
 			pfds.push_back(pfd);
 		}
+		std::vector<int>	ptys;
+		std::size_t			clients_end;
+
+		clients_end = pfds.size();
+		ptys = _supervisor.ptyFds();
+		for (std::size_t i = 0; i < ptys.size(); ++i)
+		{
+			pfd.fd = ptys[i];
+			pfd.events = POLLIN;
+			pfd.revents = 0;
+			pfds.push_back(pfd);
+		}
 		ready = poll(pfds.data(), pfds.size(), 200);
 		if (ready > 0 && (pfds[0].revents & POLLIN))
 			_supervisor.drainSignals();
@@ -203,7 +215,7 @@ void	Daemon::run(void)
 			std::size_t	pfd_index;
 
 			pfd_index = i + 2;
-			if (pfd_index < pfds.size()
+			if (pfd_index < clients_end
 				&& (pfds[pfd_index].revents & (POLLIN | POLLHUP | POLLERR)))
 			{
 				readClient(i);
