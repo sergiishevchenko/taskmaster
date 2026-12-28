@@ -1,0 +1,15 @@
+logfile: taskmaster.log
+loglevel: debug
+syslog: true
+webhook: http://127.0.0.1:8080/alert
+programs:
+  worker:
+    cmd: "/bin/sleep 60"
+    autorestart: unexpected
+    starttime: 1
+  flaky:
+    cmd: "/usr/bin/false"
+    autostart: false
+    autorestart: unexpected
+    starttime: 1
+    startretries: 1

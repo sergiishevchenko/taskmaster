@@ -1,0 +1,18 @@
+logfile: taskmaster.log
+programs:
+  console:
+    cmd: "/bin/sh"
+    pty: true
+    autorestart: never
+    starttime: 0
+    stopsignal: HUP
+    workingdir: /tmp
+    stdout: /tmp/taskmaster-console.out
+    env:
+      PS1: "console$ "
+  echo:
+    cmd: "/bin/cat"
+    pty: true
+    numprocs: 2
+    autorestart: never
+    starttime: 0

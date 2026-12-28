@@ -1,0 +1,21 @@
+logfile: /tmp/taskmaster-full.log
+loglevel: info
+syslog: true
+webhook: http://127.0.0.1:8080/alert
+sockfile: /tmp/taskmaster.sock
+pidfile: /tmp/taskmaster.pid
+user: nobody
+programs:
+  console:
+    cmd: "/bin/sh"
+    pty: true
+    autorestart: never
+    starttime: 0
+    stopsignal: HUP
+    workingdir: /tmp
+    stdout: /tmp/taskmaster-full-console.out
+  worker:
+    cmd: "/bin/sleep 60"
+    numprocs: 2
+    autorestart: unexpected
+    starttime: 1
