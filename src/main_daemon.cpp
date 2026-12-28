@@ -44,6 +44,8 @@ int	main(int argc, char **argv)
 		Supervisor	supervisor(config, logger, config_path);
 		Daemon		daemon(config, logger, supervisor, nodaemon);
 
+		if (config.syslog)
+			logger.enableSyslog();
 		logger.info("configuration loaded from " + config_path);
 		daemon.run();
 	}
