@@ -1,4 +1,11 @@
 # Documentation
 
-- English: [en/how-it-works.md](en/how-it-works.md)
-- Русский: [ru/how-it-works.md](ru/how-it-works.md)
+## English
+
+- [How Taskmaster works](en/how-it-works.md)
+- [Testing Taskmaster](en/testing.md)
+
+## Русский
+
+- [Как работает Taskmaster](ru/how-it-works.md)
+- [Тестирование Taskmaster](ru/testing.md)

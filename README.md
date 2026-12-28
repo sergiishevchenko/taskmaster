@@ -265,3 +265,7 @@ Reload check:
 3. Replace the working file with `configs/reload-b.yaml`.
 4. Send `SIGHUP` or run `reload`.
 5. Confirm that `keep` still has the same pid, `change` was restarted, and `added` appeared.
+
+## Testing
+
+Manual checks for each feature are described in [docs/en/testing.md](docs/en/testing.md).
