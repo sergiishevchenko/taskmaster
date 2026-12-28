@@ -1,0 +1,15 @@
+logfile: /tmp/taskmaster-user-programs.log
+sockfile: /tmp/taskmaster-user.sock
+pidfile: /tmp/taskmaster-user.pid
+programs:
+  first:
+    cmd: "/bin/sleep 60"
+    user: nobody
+    workingdir: /tmp
+    starttime: 1
+  second:
+    cmd: "/bin/sleep 60"
+    user: daemon
+    numprocs: 2
+    workingdir: /tmp
+    starttime: 1

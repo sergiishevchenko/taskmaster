@@ -50,7 +50,12 @@ void	Supervisor::checkPrivileges(const Config &config) const
 		UserIdentity		user;
 
 		if (program.user.empty())
+		{
+			if (supervisor_uid == 0 && config.user.empty())
+				throw std::runtime_error(program.name
+					+ ": running as root requires a global or per-program user");
 			continue ;
+		}
 		user = lookupUser(program.user);
 		if (supervisor_uid != 0 && supervisor_uid != user.uid)
 			throw std::runtime_error(program.name + ": cannot switch to user " + program.user

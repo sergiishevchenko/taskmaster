@@ -1,0 +1,14 @@
+logfile: /tmp/taskmaster-user-global.log
+sockfile: /tmp/taskmaster-user.sock
+pidfile: /tmp/taskmaster-user.pid
+user: nobody
+programs:
+  whoami:
+    cmd: "/usr/bin/id"
+    autorestart: never
+    starttime: 0
+    stdout: /tmp/taskmaster-whoami.out
+  sleeper:
+    cmd: "/bin/sleep 60"
+    workingdir: /tmp
+    starttime: 1
