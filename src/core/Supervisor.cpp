@@ -249,6 +249,8 @@ void	Supervisor::handleExit(Process &process)
 	_logger.info(line.str());
 	process.alive = false;
 	closePty(process);
+	if (process.pid > 0 && kill(-process.pid, SIGKILL) == 0)
+		_logger.warn("killed leftover processes of " + process.name);
 	if (!_running || process.stop_requested
 		|| process.state == ProcessState::Stopping)
 	{
