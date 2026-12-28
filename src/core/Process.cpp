@@ -1,4 +1,5 @@
 #include "Process.hpp"
+#include "Privileges.hpp"
 
 #include <csignal>
 #include <fcntl.h>
@@ -47,11 +48,26 @@ static void	closeExtraFds(void)
 	}
 }
 
+static void	dropChildPrivileges(const ProgramConfig &program)
+{
+	if (program.user.empty())
+		return ;
+	try
+	{
+		switchUser(lookupUser(program.user));
+	}
+	catch (const std::exception &)
+	{
+		_exit(127);
+	}
+}
+
 static void	applyChildSetup(const ProgramConfig &program)
 {
 	if (setpgid(0, 0) < 0)
 		_exit(127);
 	resetChildSignals();
+	dropChildPrivileges(program);
 	if (!program.workingdir.empty() && chdir(program.workingdir.c_str()) < 0)
 		_exit(127);
 	if (program.has_umask)

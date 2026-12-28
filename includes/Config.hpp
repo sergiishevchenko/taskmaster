@@ -32,6 +32,7 @@ struct ProgramConfig
 	bool								stderr_discard;
 	std::map<std::string, std::string>	env;
 	std::string							workingdir;
+	std::string							user;
 	mode_t								umask_value;
 	bool								has_umask;
 };

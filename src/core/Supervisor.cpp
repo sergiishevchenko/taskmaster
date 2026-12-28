@@ -33,8 +33,29 @@ void	Supervisor::checkPrivileges(const Config &config) const
 {
 	if (config.user != _config.user)
 		throw std::runtime_error("global user cannot change on reload");
+	uid_t	supervisor_uid;
+
+	supervisor_uid = geteuid();
 	if (!config.user.empty())
-		checkUserSwitch(lookupUser(config.user));
+	{
+		UserIdentity	user;
+
+		user = lookupUser(config.user);
+		checkUserSwitch(user);
+		supervisor_uid = user.uid;
+	}
+	for (std::size_t i = 0; i < config.programs.size(); ++i)
+	{
+		const ProgramConfig	&program = config.programs[i];
+		UserIdentity		user;
+
+		if (program.user.empty())
+			continue ;
+		user = lookupUser(program.user);
+		if (supervisor_uid != 0 && supervisor_uid != user.uid)
+			throw std::runtime_error(program.name + ": cannot switch to user " + program.user
+				+ " while the supervisor runs as another unprivileged user");
+	}
 }
 
 void	Supervisor::dropPrivileges(void)
@@ -436,6 +457,8 @@ bool	Supervisor::spawnChanged(const ProgramConfig &old_program, const ProgramCon
 	if (old_program.env != new_program.env)
 		return (true);
 	if (old_program.workingdir != new_program.workingdir)
+		return (true);
+	if (old_program.user != new_program.user)
 		return (true);
 	if (old_program.has_umask != new_program.has_umask)
 		return (true);
