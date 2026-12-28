@@ -38,6 +38,7 @@ void	Supervisor::run(void)
 		if (ready > 0 && (pfds[1].revents & (POLLIN | POLLHUP)))
 			shell.onInput();
 		tick();
+		shell.updateAttach();
 	}
 	shell.stop();
 	finish();

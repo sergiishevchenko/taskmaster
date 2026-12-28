@@ -1,5 +1,6 @@
 #include "Daemon.hpp"
 #include "Command.hpp"
+#include "Console.hpp"
 #include "Privileges.hpp"
 
 #include <fcntl.h>
@@ -21,7 +22,7 @@ static void	setNonblock(int fd)
 }
 
 Daemon::Daemon(const Config &config, Logger &logger, Supervisor &supervisor, bool nodaemon)
-	: _config(config), _logger(logger), _supervisor(supervisor), _nodaemon(nodaemon), _listen_fd(-1)
+	: _config(config), _logger(logger), _supervisor(supervisor), _nodaemon(nodaemon), _listen_fd(-1), _attached_fd(-1)
 {
 }
 
@@ -122,8 +123,46 @@ void	Daemon::acceptClient(void)
 	_clients.push_back(client);
 }
 
+void	Daemon::beginAttach(std::size_t index)
+{
+	_attached_fd = _clients[index].fd;
+	write(_attached_fd, ATTACH_MARKER, std::strlen(ATTACH_MARKER));
+	if (!_clients[index].buffer.empty())
+	{
+		_supervisor.writeAttachInput(_clients[index].buffer.data(), _clients[index].buffer.size());
+		_clients[index].buffer.clear();
+	}
+	flushAttach();
+}
+
+void	Daemon::flushAttach(void)
+{
+	std::string	output;
+
+	if (_attached_fd < 0)
+		return ;
+	output = _supervisor.takeAttachOutput();
+	if (!output.empty())
+		write(_attached_fd, output.data(), output.size());
+	if (_supervisor.isAttached())
+		return ;
+	for (std::size_t i = 0; i < _clients.size(); ++i)
+	{
+		if (_clients[i].fd == _attached_fd)
+		{
+			closeClient(i);
+			return ;
+		}
+	}
+}
+
 void	Daemon::closeClient(std::size_t index)
 {
+	if (_clients[index].fd == _attached_fd)
+	{
+		_supervisor.detach();
+		_attached_fd = -1;
+	}
 	close(_clients[index].fd);
 	_clients.erase(_clients.begin() + static_cast<std::ptrdiff_t>(index));
 }
@@ -140,6 +179,11 @@ void	Daemon::readClient(std::size_t index)
 		closeClient(index);
 		return ;
 	}
+	if (_clients[index].fd == _attached_fd)
+	{
+		_supervisor.writeAttachInput(buf, static_cast<std::size_t>(nread));
+		return ;
+	}
 	_clients[index].buffer.append(buf, static_cast<std::size_t>(nread));
 	while ((pos = _clients[index].buffer.find('\n')) != std::string::npos)
 	{
@@ -149,6 +193,11 @@ void	Daemon::readClient(std::size_t index)
 		line = _clients[index].buffer.substr(0, pos);
 		_clients[index].buffer.erase(0, pos + 1);
 		reply_text = executeCommand(_supervisor, line);
+		if (_attached_fd < 0 && _supervisor.isAttached())
+		{
+			beginAttach(index);
+			return ;
+		}
 		reply(_clients[index].fd, reply_text);
 		if (!_supervisor.isRunning())
 			return ;
@@ -161,6 +210,7 @@ void	Daemon::run(void)
 		daemonize();
 	writePidfile();
 	openSocket();
+	signal(SIGPIPE, SIG_IGN);
 	_logger.info("taskmasterd started");
 	try
 	{
@@ -226,6 +276,7 @@ void	Daemon::run(void)
 				++i;
 		}
 		_supervisor.tick();
+		flushAttach();
 	}
 	for (std::size_t i = 0; i < _clients.size(); ++i)
 		close(_clients[i].fd);

@@ -12,7 +12,7 @@
 static Shell	*g_shell = nullptr;
 
 static const char	*g_commands[] = {
-	"status", "start", "stop", "restart", "reload",
+	"status", "start", "stop", "restart", "attach", "fg", "reload",
 	"shutdown", "quit", "exit", "help", nullptr
 };
 
@@ -71,7 +71,7 @@ static char	**shellCompletion(const char *text, int start, int end)
 }
 
 Shell::Shell(Supervisor &supervisor)
-	: _supervisor(supervisor), _interactive(false), _started(false)
+	: _supervisor(supervisor), _interactive(false), _started(false), _attached(false), _attach_pending(false)
 {
 }
 
@@ -104,7 +104,14 @@ void	Shell::stop(void)
 {
 	if (!_started)
 		return ;
-	if (_interactive)
+	if (_attached)
+	{
+		_console.restore();
+		_supervisor.detach();
+		_attached = false;
+		std::cout << std::endl;
+	}
+	else if (_interactive)
 		rl_callback_handler_remove();
 	g_shell = nullptr;
 	_started = false;
@@ -127,12 +134,87 @@ void	Shell::acceptLine(char *line)
 	if (!reply.empty())
 		std::cout << reply;
 	free(line);
+	if (_supervisor.isAttached())
+	{
+		_attach_pending = true;
+		return ;
+	}
 	if (!_interactive && _supervisor.isRunning())
 		std::cout << "taskmaster> " << std::flush;
 }
 
+void	Shell::beginAttach(void)
+{
+	std::cout << std::flush;
+	if (_interactive)
+	{
+		rl_callback_handler_remove();
+		std::cout << "\r\033[K" << std::flush;
+	}
+	_attached = true;
+	_console.enable();
+	updateAttach();
+}
+
+void	Shell::endAttach(void)
+{
+	_console.restore();
+	_supervisor.detach();
+	_attached = false;
+	std::cout << "\n[detached]" << std::endl;
+	if (_interactive)
+		rl_callback_handler_install("taskmaster> ", shellHandleLine);
+	else
+		std::cout << "taskmaster> " << std::flush;
+}
+
+void	Shell::updateAttach(void)
+{
+	std::string	output;
+
+	if (_attach_pending)
+	{
+		_attach_pending = false;
+		beginAttach();
+		return ;
+	}
+	if (!_attached)
+		return ;
+	output = _supervisor.takeAttachOutput();
+	writeAll(STDOUT_FILENO, output.data(), output.size());
+	if (!_supervisor.isAttached())
+		endAttach();
+}
+
+void	Shell::forwardInput(void)
+{
+	char	buf[1024];
+	ssize_t	nread;
+	char	*detach_at;
+
+	nread = read(STDIN_FILENO, buf, sizeof(buf));
+	if (nread <= 0)
+	{
+		endAttach();
+		return ;
+	}
+	detach_at = static_cast<char *>(std::memchr(buf, DETACH_KEY, static_cast<std::size_t>(nread)));
+	if (detach_at)
+	{
+		_supervisor.writeAttachInput(buf, static_cast<std::size_t>(detach_at - buf));
+		endAttach();
+		return ;
+	}
+	_supervisor.writeAttachInput(buf, static_cast<std::size_t>(nread));
+}
+
 void	Shell::onInput(void)
 {
+	if (_attached)
+	{
+		forwardInput();
+		return ;
+	}
 	if (_interactive)
 	{
 		rl_callback_read_char();

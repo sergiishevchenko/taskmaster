@@ -29,6 +29,11 @@ class Supervisor
 		std::vector<std::string>	targetNames(void) const;
 		std::vector<int>	ptyFds(void) const;
 		void	drainPtys(void);
+		std::string	attachTarget(const std::vector<std::string> &names);
+		bool	isAttached(void) const;
+		std::string	takeAttachOutput(void);
+		void	writeAttachInput(const char *data, std::size_t size);
+		void	detach(void);
 
 	private:
 		Config					_config;
@@ -39,6 +44,8 @@ class Supervisor
 		std::vector<bool>		_pending_starts;
 		int						_signal_pipe[2];
 		bool					_running;
+		pid_t					_attached_pid;
+		std::string				_attach_output;
 		void					setupSignals(void);
 		void					checkPrivileges(const Config &config) const;
 		void					dropPrivileges(void);

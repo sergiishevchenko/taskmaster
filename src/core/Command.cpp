@@ -27,7 +27,9 @@ std::string	helpText(const std::string &topic)
 		return ("reload            reload configuration\n");
 	if (topic == "shutdown" || topic == "quit" || topic == "exit")
 		return ("shutdown          stop taskmaster\n");
-	return ("commands: status start stop restart reload shutdown quit exit help\n");
+	if (topic == "attach" || topic == "fg")
+		return ("attach <name>     attach console to a pty process, Ctrl-] detaches\n");
+	return ("commands: status start stop restart attach fg reload shutdown quit exit help\n");
 }
 
 std::string	executeCommand(Supervisor &supervisor, const std::string &line)
@@ -47,6 +49,8 @@ std::string	executeCommand(Supervisor &supervisor, const std::string &line)
 		return (supervisor.stopTargets(args));
 	if (words[0] == "restart")
 		return (supervisor.restartTargets(args));
+	if (words[0] == "attach" || words[0] == "fg")
+		return (supervisor.attachTarget(args));
 	if (words[0] == "reload")
 	{
 		if (supervisor.reloadConfig())

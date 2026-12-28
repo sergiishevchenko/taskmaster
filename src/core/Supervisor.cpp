@@ -22,7 +22,8 @@ static void	onSignal(int signo)
 }
 
 Supervisor::Supervisor(const Config &config, Logger &logger, const std::string &config_path)
-	: _config(config), _logger(logger), _config_path(config_path), _running(true)
+	: _config(config), _logger(logger), _config_path(config_path), _running(true),
+	_attached_pid(-1)
 {
 	_signal_pipe[0] = -1;
 	_signal_pipe[1] = -1;

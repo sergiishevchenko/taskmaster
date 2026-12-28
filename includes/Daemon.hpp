@@ -26,6 +26,7 @@ class Daemon
 		Supervisor				&_supervisor;
 		bool					_nodaemon;
 		int						_listen_fd;
+		int						_attached_fd;
 		std::vector<ClientConn>	_clients;
 		void					daemonize(void);
 		void					writePidfile(void);
@@ -35,6 +36,8 @@ class Daemon
 		void					readClient(std::size_t index);
 		void					closeClient(std::size_t index);
 		void					reply(int fd, const std::string &text);
+		void					beginAttach(std::size_t index);
+		void					flushAttach(void);
 };
 
 #endif

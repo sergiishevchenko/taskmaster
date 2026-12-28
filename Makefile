@@ -34,6 +34,7 @@ COMMON		= src/config/Config.cpp \
 CTL_SRCS	= src/main.cpp \
 			  src/core/SupervisorShell.cpp \
 			  src/shell/Shell.cpp \
+			  src/shell/Console.cpp \
 			  $(COMMON)
 
 DAEMON_SRCS	= src/main_daemon.cpp \
@@ -42,6 +43,7 @@ DAEMON_SRCS	= src/main_daemon.cpp \
 
 CLIENT_SRCS	= src/main_ctl.cpp \
 			  src/ipc/Client.cpp \
+			  src/shell/Console.cpp \
 			  src/config/Config.cpp
 
 CTL_OBJS	= $(CTL_SRCS:.cpp=.o)

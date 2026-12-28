@@ -1,5 +1,6 @@
 #include "Client.hpp"
 #include "Config.hpp"
+#include "Console.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -11,7 +12,7 @@
 #include <vector>
 
 static const char	*g_commands[] = {
-	"status", "start", "stop", "restart", "reload",
+	"status", "start", "stop", "restart", "attach", "fg", "reload",
 	"shutdown", "quit", "exit", "help", nullptr
 };
 
@@ -83,11 +84,18 @@ static std::string	joinArgs(int argc, char **argv, int start)
 	return (out.str());
 }
 
+static std::string	sendCommand(Client &client, const std::string &line)
+{
+	if (isAttachCommand(line))
+		return (client.attach(line));
+	return (client.request(line));
+}
+
 static int	runOnce(Client &client, const std::string &line)
 {
 	std::string	reply;
 
-	reply = client.request(line);
+	reply = sendCommand(client, line);
 	if (!reply.empty())
 		std::cout << reply;
 	return (0);
@@ -125,7 +133,8 @@ static int	runInteractive(Client &client)
 			break ;
 		if (line.empty())
 			continue ;
-		reply = client.request(line);
+		std::cout << std::flush;
+		reply = sendCommand(client, line);
 		if (!reply.empty())
 			std::cout << reply;
 		if (line == "shutdown" || line == "quit" || line == "exit")
