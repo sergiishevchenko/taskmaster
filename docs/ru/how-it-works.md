@@ -145,6 +145,7 @@ flowchart TB
   subgraph shared [shared core]
     ConfigCpp[Config.cpp]
     ProcessCpp[Process.cpp]
+    PrivCpp[Privileges.cpp]
     SupervisorCpp[Supervisor.cpp]
     CommandCpp[Command.cpp]
     LoggerCpp[Logger.cpp]
@@ -160,6 +161,8 @@ flowchart TB
   DaemonSock --> DaemonCpp
   CommandCpp --> SupervisorCpp
   SupervisorCpp --> ProcessCpp
+  SupervisorCpp --> PrivCpp
+  ProcessCpp --> PrivCpp
   SupervisorCpp --> ConfigCpp
   SupervisorCpp --> LoggerCpp
 ```
@@ -175,6 +178,7 @@ flowchart TB
 | `logfile` | `taskmaster.log` | Лог событий supervisor |
 | `sockfile` | `/tmp/taskmaster.sock` | UNIX-сокет для `taskmasterd` |
 | `pidfile` | `/tmp/taskmaster.pid` | Файл с pid демона |
+| `user` | не задан | Пользователь, на которого переключается supervisor при запуске |
 
 ### 4.2 Ключи программы
 
@@ -192,6 +196,7 @@ flowchart TB
 | `stdout` / `stderr` | discard | Путь к файлу либо `discard` / `/dev/null` / пустое значение |
 | `env` | пусто | Дополнительные переменные окружения |
 | `workingdir` | пусто | Каталог для `chdir` перед exec |
+| `user` | не задан | Пользователь, на которого переключается дочерний процесс |
 | `umask` | не задан | Восьмеричный umask, лучше в кавычках: `"022"` |
 
 `cmd` **не** запускается через `/bin/sh`. Загрузчик режет строку по пробелам, учитывая одинарные и двойные кавычки. Поэтому команде с синтаксисом shell нужно явно указать shell.
@@ -242,6 +247,7 @@ sequenceDiagram
   OS-->>Child: pid 0
   Child->>Child: setpgid 0 0
   Child->>Child: restore default signals
+  Child->>Child: switch to program user
   Child->>Child: chdir workingdir
   Child->>Child: umask
   Child->>Child: setenv
@@ -256,12 +262,33 @@ sequenceDiagram
 
 1. Стать лидером новой process group. Сигналы остановки и убийства потом отправляются всей группе (`kill(-pid, signo)`), поэтому потомки ребёнка тоже получают сигнал.
 2. Вернуть обработчики по умолчанию для `SIGCHLD`, `SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`, `SIGPIPE`, `SIGUSR1`, `SIGUSR2`.
-3. Применить `workingdir`, `umask` и `env`.
+3. Переключиться на `user` программы, если он задан, затем применить `workingdir`, `umask` и `env`.
 4. Перенаправить stdout и stderr в файл с append либо в `/dev/null`, если вывод отбрасывается. Прямой redirect не даёт большому потоку вывода заполнить pipe и заблокировать ребёнка.
 5. Закрыть унаследованные дескрипторы с 3 по 255.
 6. Вызвать `execvp()`. Если exec не удался, ребёнок выходит со статусом 127; если это случилось до `starttime`, supervisor считает старт неудачным.
 
 Родитель тоже вызывает `setpgid(pid, pid)`, чтобы закрыть гонку между fork и `setpgid` в ребёнке.
+
+### 5.1 Сброс привилегий
+
+`src/core/Privileges.cpp` переключает процесс на другого пользователя вызовами `initgroups()`, `setgid()` и `setuid()` именно в этом порядке. Затем проверяет, что права root нельзя вернуть, и обновляет `HOME`, `USER` и `LOGNAME`.
+
+- Глобальный `user` применяется в `Supervisor::prepare()`, когда лог, pidfile и сокет уже созданы, но дети ещё не запущены. `taskmasterd` передаёт сокет и pidfile этому пользователю.
+- `user` программы применяется в ребёнке до `chdir` и перенаправления вывода, поэтому эти шаги выполняются с правами ребёнка.
+- При запуске от root в конфиге нужен глобальный `user` или `user` у каждой программы.
+- Пользователь программы может отличаться от пользователя supervisor, только пока supervisor работает от root.
+- Эти правила проверяются при запуске и при каждом reload.
+
+```mermaid
+flowchart TD
+  Launch[Started as root] --> Global{global user set?}
+  Global -->|yes| Drop[supervisor switches to global user]
+  Drop --> Same[children run as that user]
+  Global -->|no| Each{every program has user?}
+  Each -->|no| Refuse[refuse to start]
+  Each -->|yes| Root[supervisor stays root]
+  Root --> Child[each child switches to its own user]
+```
 
 ## 6. Состояния процесса
 
@@ -430,7 +457,7 @@ Reload происходит по `SIGHUP` или команде `reload`. Сно
 
 Правила reload:
 
-1. Разобрать и проверить новый файл. При ошибке текущее состояние runtime сохраняется.
+1. Разобрать и проверить новый файл, включая правила привилегий. Изменение глобального `user` отвергается. При ошибке текущее состояние runtime сохраняется.
 2. Для каждой уже существующей программы:
    - если её нет в новом конфиге: остановить инстансы и удалить их
    - если изменились spawn-поля: остановить, затем запустить новое описание, если программа была активна или `autostart` равен true
@@ -444,6 +471,7 @@ Spawn-поля, из-за которых программа перезапуск
 - `numprocs`
 - `env`
 - `workingdir`
+- `user`
 - `umask`
 - `stdout` / `stderr`
 
@@ -540,6 +568,15 @@ sequenceDiagram
 
 Оба пути можно переопределить в YAML.
 
+Типичная сессия:
+
+```bash
+./taskmasterd configs/demo.yaml
+./taskmasterctl configs/demo.yaml status
+./taskmasterctl configs/demo.yaml restart sleeper
+./taskmasterctl configs/demo.yaml shutdown
+```
+
 ## 13. Логирование
 
 Логгер дописывает события в `logfile`. Каждая строка содержит локальную метку времени, уровень и сообщение:
@@ -565,6 +602,8 @@ sequenceDiagram
 | `configs/manual.yaml` | `autostart: false`, затем `start idle` |
 | `configs/flood.yaml` | Большой stdout, перенаправленный в файл |
 | `configs/reload-a.yaml` / `reload-b.yaml` | Reload, при котором pid `keep` сохраняется |
+| `configs/user-global.yaml` | Supervisor переключается на `nobody` при запуске от root |
+| `configs/user-programs.yaml` | Каждая программа работает от своего пользователя при запуске от root |
 
 Проверка reload:
 

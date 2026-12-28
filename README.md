@@ -71,6 +71,8 @@ printf 'status\nshutdown\n' | ./taskmaster configs/demo.yaml
 
 Stop the daemon with `taskmasterctl shutdown` or `SIGTERM`.
 
+The daemon speaks a line protocol on the UNIX socket. A request is one command line. The reply is the command output followed by a `<<END>>` line. Several clients can be connected at once.
+
 ## Commands
 
 The same commands work in `taskmaster`, `taskmasterctl`, and over the daemon socket.
@@ -110,6 +112,7 @@ The config is YAML. It must contain a non-empty `programs` map. Global keys are 
 | `logfile` | `taskmaster.log` | Supervisor event log |
 | `sockfile` | `/tmp/taskmaster.sock` | UNIX socket used by `taskmasterd` |
 | `pidfile` | `/tmp/taskmaster.pid` | Daemon pid file |
+| `user` | unset | User the supervisor switches to on launch |
 
 ### Program keys
 
@@ -127,6 +130,7 @@ The config is YAML. It must contain a non-empty `programs` map. Global keys are 
 | `stdout` / `stderr` | discard | File path, or `discard` / `/dev/null` / empty |
 | `env` | empty | Extra environment variables |
 | `workingdir` | empty | Directory to enter before exec |
+| `user` | unset | User the program runs as |
 | `umask` | unset | Octal umask, preferably quoted as `"022"` |
 
 `cmd` is not run through `/bin/sh`. Quotes are honored, so a command that needs shell syntax must name the shell explicitly.
@@ -140,9 +144,27 @@ An invalid config at launch aborts startup. An invalid config on reload is rejec
 ### Reload behavior
 
 - A program missing from the new file is stopped and removed.
-- If spawn fields changed (`cmd`, `numprocs`, `env`, `workingdir`, `umask`, `stdout`, `stderr`), that program is restarted.
+- If spawn fields changed (`cmd`, `numprocs`, `env`, `workingdir`, `user`, `umask`, `stdout`, `stderr`), that program is restarted.
 - If only monitor fields changed (`autostart`, `autorestart`, `exitcodes`, `starttime`, `startretries`, `stopsignal`, `stoptime`), live processes keep their pids.
 - A new program is added and started when `autostart` is true.
+
+## Privilege drop
+
+When the supervisor is started as root, it can run with fewer privileges.
+
+- A global `user` switches the supervisor itself to that user after the log, pidfile, and socket are created. The socket and pidfile are handed over to that user.
+- A per-program `user` switches that program's process before it enters `workingdir` and opens its output files.
+- Started as root, the config must set a global `user` or a `user` for every program.
+- A program can run as a different user only while the supervisor itself stays root. Use per-program users without a global `user` for that.
+- The global `user` cannot change on reload.
+
+```bash
+sudo ./taskmasterd configs/user-global.yaml
+sudo ./taskmasterctl configs/user-global.yaml status
+sudo ./taskmasterctl configs/user-global.yaml shutdown
+```
+
+Without root, configs that do not set `user` work as usual.
 
 ## Process states
 
@@ -202,6 +224,8 @@ programs:
 - `configs/manual.yaml` — `autostart: false`, then `start idle`
 - `configs/flood.yaml` — large stdout redirected to a file
 - `configs/reload-a.yaml` and `configs/reload-b.yaml` — reload that keeps the `keep` pid
+- `configs/user-global.yaml` — supervisor drops to `nobody` when started as root
+- `configs/user-programs.yaml` — each program runs as its own user when started as root
 
 Reload check:
 

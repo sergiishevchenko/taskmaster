@@ -145,6 +145,7 @@ flowchart TB
   subgraph shared [shared core]
     ConfigCpp[Config.cpp]
     ProcessCpp[Process.cpp]
+    PrivCpp[Privileges.cpp]
     SupervisorCpp[Supervisor.cpp]
     CommandCpp[Command.cpp]
     LoggerCpp[Logger.cpp]
@@ -160,6 +161,8 @@ flowchart TB
   DaemonSock --> DaemonCpp
   CommandCpp --> SupervisorCpp
   SupervisorCpp --> ProcessCpp
+  SupervisorCpp --> PrivCpp
+  ProcessCpp --> PrivCpp
   SupervisorCpp --> ConfigCpp
   SupervisorCpp --> LoggerCpp
 ```
@@ -175,6 +178,7 @@ The config format is YAML. A file must contain a non-empty `programs` map. Globa
 | `logfile` | `taskmaster.log` | Supervisor event log |
 | `sockfile` | `/tmp/taskmaster.sock` | UNIX socket used by `taskmasterd` |
 | `pidfile` | `/tmp/taskmaster.pid` | Daemon pid file |
+| `user` | unset | User the supervisor switches to on launch |
 
 ### 4.2 Program keys
 
@@ -192,6 +196,7 @@ The config format is YAML. A file must contain a non-empty `programs` map. Globa
 | `stdout` / `stderr` | discard | File path, or `discard` / `/dev/null` / empty |
 | `env` | empty | Extra environment variables |
 | `workingdir` | empty | Directory to `chdir` into before exec |
+| `user` | unset | User the child process switches to |
 | `umask` | unset | Octal umask, preferably quoted as `"022"` |
 
 `cmd` is **not** run through `/bin/sh`. The loader splits the string on spaces, honoring single and double quotes. That is why a command that needs shell syntax must name the shell explicitly.
@@ -242,6 +247,7 @@ sequenceDiagram
   OS-->>Child: pid 0
   Child->>Child: setpgid 0 0
   Child->>Child: restore default signals
+  Child->>Child: switch to program user
   Child->>Child: chdir workingdir
   Child->>Child: umask
   Child->>Child: setenv
@@ -256,12 +262,33 @@ Child setup, in order:
 
 1. Become leader of a new process group. Stop and kill signals are later sent to the whole group (`kill(-pid, signo)`), so descendants started by the child are included.
 2. Restore default handlers for `SIGCHLD`, `SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`, `SIGPIPE`, `SIGUSR1`, `SIGUSR2`.
-3. Apply `workingdir`, `umask`, and `env`.
+3. Switch to the program `user` when set, then apply `workingdir`, `umask`, and `env`.
 4. Redirect stdout and stderr to a file opened with append, or to `/dev/null` when discarded. Direct redirection keeps a flood of output from filling a pipe and blocking the child.
 5. Close inherited descriptors from 3 to 255.
 6. `execvp()`. If exec fails, the child exits with status 127, which the supervisor treats as a failed start if it happens before `starttime`.
 
 The parent also calls `setpgid(pid, pid)` to close the race between fork and the child's own `setpgid`.
+
+### 5.1 Privilege drop
+
+`src/core/Privileges.cpp` switches a process to another user with `initgroups()`, `setgid()`, and `setuid()`, in that order. It then checks that root cannot be regained and updates `HOME`, `USER`, and `LOGNAME`.
+
+- A global `user` is applied in `Supervisor::prepare()`, after the log, pidfile, and socket exist and before any child starts. `taskmasterd` gives the socket and pidfile to that user.
+- A per-program `user` is applied in the child before `chdir` and output redirection, so those steps use the child's permissions.
+- When started as root, the config needs a global `user` or a `user` on every program.
+- A program user can differ from the supervisor's user only while the supervisor runs as root.
+- These rules are checked at launch and again on reload.
+
+```mermaid
+flowchart TD
+  Launch[Started as root] --> Global{global user set?}
+  Global -->|yes| Drop[supervisor switches to global user]
+  Drop --> Same[children run as that user]
+  Global -->|no| Each{every program has user?}
+  Each -->|no| Refuse[refuse to start]
+  Each -->|yes| Root[supervisor stays root]
+  Root --> Child[each child switches to its own user]
+```
 
 ## 6. Process states
 
@@ -430,7 +457,7 @@ Reload happens on `SIGHUP` or the `reload` command. The same config path given a
 
 Reload rules:
 
-1. Parse and validate the new file. On error, keep the current runtime state.
+1. Parse and validate the new file, including the privilege rules. A changed global `user` is rejected. On error, keep the current runtime state.
 2. For each existing program:
    - missing from the new config: stop its instances and remove them
    - spawn fields changed: stop, then start the new definition if the program was active or `autostart` is true
@@ -444,6 +471,7 @@ Spawn fields, which force a restart of that program:
 - `numprocs`
 - `env`
 - `workingdir`
+- `user`
 - `umask`
 - `stdout` / `stderr`
 
@@ -540,6 +568,15 @@ Default runtime files:
 
 Both paths can be overridden in the YAML file.
 
+A typical session:
+
+```bash
+./taskmasterd configs/demo.yaml
+./taskmasterctl configs/demo.yaml status
+./taskmasterctl configs/demo.yaml restart sleeper
+./taskmasterctl configs/demo.yaml shutdown
+```
+
 ## 13. Logging
 
 The logger appends to `logfile`. Each line has a local timestamp, a level, and a message:
@@ -565,6 +602,8 @@ The `configs/` directory contains ready-made files:
 | `configs/manual.yaml` | `autostart: false`, then `start idle` |
 | `configs/flood.yaml` | Large stdout redirected to a file |
 | `configs/reload-a.yaml` / `reload-b.yaml` | Reload that keeps the `keep` pid |
+| `configs/user-global.yaml` | Supervisor drops to `nobody` when started as root |
+| `configs/user-programs.yaml` | Each program runs as its own user when started as root |
 
 Reload check:
 
