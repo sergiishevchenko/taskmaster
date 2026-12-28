@@ -1,8 +1,9 @@
 #include "Config.hpp"
 
 #include <yaml-cpp/yaml.h>
-#include <csignal>
+#include <signal.h>
 #include <cstdlib>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -81,21 +82,37 @@ static int	readStopsignal(const YAML::Node &node)
 	}
 	if (value.rfind("SIG", 0) == 0)
 		value = value.substr(3);
-	if (value == "TERM")
-		return (SIGTERM);
-	if (value == "KILL")
-		return (SIGKILL);
-	if (value == "INT")
-		return (SIGINT);
-	if (value == "QUIT")
-		return (SIGQUIT);
-	if (value == "HUP")
-		return (SIGHUP);
-	if (value == "USR1")
-		return (SIGUSR1);
-	if (value == "USR2")
-		return (SIGUSR2);
-	throw std::runtime_error("invalid stopsignal: " + value);
+	static const std::map<std::string, int>	signals = {
+		{"HUP", SIGHUP}, {"INT", SIGINT}, {"QUIT", SIGQUIT}, {"ILL", SIGILL},
+		{"TRAP", SIGTRAP}, {"ABRT", SIGABRT}, {"BUS", SIGBUS}, {"FPE", SIGFPE},
+		{"KILL", SIGKILL}, {"USR1", SIGUSR1}, {"SEGV", SIGSEGV}, {"USR2", SIGUSR2},
+		{"PIPE", SIGPIPE}, {"ALRM", SIGALRM}, {"TERM", SIGTERM}, {"CHLD", SIGCHLD},
+		{"CONT", SIGCONT}, {"STOP", SIGSTOP}, {"TSTP", SIGTSTP}, {"TTIN", SIGTTIN},
+		{"TTOU", SIGTTOU}, {"URG", SIGURG}, {"XCPU", SIGXCPU}, {"XFSZ", SIGXFSZ},
+		{"VTALRM", SIGVTALRM}, {"PROF", SIGPROF}, {"WINCH", SIGWINCH}, {"IO", SIGIO},
+		{"SYS", SIGSYS}
+	};
+	std::map<std::string, int>::const_iterator	found;
+
+	found = signals.find(value);
+	if (found == signals.end())
+		throw std::runtime_error("invalid stopsignal: " + value);
+	return (found->second);
+}
+
+static void	checkKeys(const YAML::Node &node, const std::set<std::string> &allowed,
+	const std::string &context)
+{
+	if (!node.IsMap())
+		throw std::runtime_error(context + ": expected a map");
+	for (YAML::const_iterator it = node.begin(); it != node.end(); ++it)
+	{
+		std::string	key;
+
+		key = it->first.as<std::string>();
+		if (allowed.count(key) == 0)
+			throw std::runtime_error(context + ": unknown key " + key);
+	}
 }
 
 static void	readStdio(const YAML::Node &node, std::string &path, bool &discard)
@@ -126,20 +143,22 @@ static mode_t	readUmask(const YAML::Node &node, bool &has_umask)
 	if (!node || node.IsNull())
 		return (0);
 	has_umask = true;
-	if (node.IsScalar())
-	{
-		value = node.as<std::string>();
-		return (static_cast<mode_t>(std::stoul(value, nullptr, 8)));
-	}
-	return (0);
+	if (!node.IsScalar())
+		throw std::runtime_error("umask is invalid");
+	value = node.as<std::string>();
+	if (value.empty() || value.size() > 4 || value.find_first_not_of("01234567") != std::string::npos)
+		throw std::runtime_error("umask is invalid: " + value);
+	return (static_cast<mode_t>(std::stoul(value, nullptr, 8)));
 }
 
 static std::map<std::string, std::string>	readEnv(const YAML::Node &node)
 {
 	std::map<std::string, std::string>	env;
 
-	if (!node || !node.IsMap())
+	if (!node || node.IsNull())
 		return (env);
+	if (!node.IsMap())
+		throw std::runtime_error("env must be a map");
 	for (YAML::const_iterator it = node.begin(); it != node.end(); ++it)
 		env[it->first.as<std::string>()] = it->second.as<std::string>();
 	return (env);
@@ -201,7 +220,7 @@ static void	validateProgram(ProgramConfig &program)
 		throw std::runtime_error(program.name + ": startretries must be >= 0");
 	if (program.stoptime < 0)
 		throw std::runtime_error(program.name + ": stoptime must be >= 0");
-	if (program.stopsignal < 1)
+	if (program.stopsignal < 1 || program.stopsignal >= NSIG)
 		throw std::runtime_error(program.name + ": stopsignal is invalid");
 	if (program.exitcodes.empty())
 		throw std::runtime_error(program.name + ": exitcodes is empty");
@@ -211,8 +230,14 @@ static void	validateProgram(ProgramConfig &program)
 
 static ProgramConfig	readProgram(const std::string &name, const YAML::Node &node)
 {
+	static const std::set<std::string>	keys = {
+		"cmd", "numprocs", "autostart", "autorestart", "exitcodes", "starttime",
+		"startretries", "stopsignal", "stoptime", "stdout", "stderr", "env",
+		"workingdir", "umask", "user", "pty"
+	};
 	ProgramConfig	program;
 
+	checkKeys(node, keys, name);
 	program.name = name;
 	program.cmd = readString(node["cmd"], "");
 	program.numprocs = readInt(node["numprocs"], 1);
@@ -239,7 +264,12 @@ Config	loadConfig(const std::string &path)
 	YAML::Node	root;
 	YAML::Node	programs;
 
+	static const std::set<std::string>	keys = {
+		"logfile", "loglevel", "syslog", "webhook", "sockfile", "pidfile", "user", "programs"
+	};
+
 	root = YAML::LoadFile(path);
+	checkKeys(root, keys, "config");
 	config.logfile = readString(root["logfile"], "taskmaster.log");
 	config.sockfile = readString(root["sockfile"], "/tmp/taskmaster.sock");
 	config.pidfile = readString(root["pidfile"], "/tmp/taskmaster.pid");
