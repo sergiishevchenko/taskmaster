@@ -117,15 +117,15 @@ src/main.cpp       foreground entry point
 src/main_daemon.cpp daemon entry point
 src/main_ctl.cpp   client entry point
 src/config/        YAML loader and validation
-src/core/          spawn, supervisor, command API
-src/log/           file logger
-src/shell/         readline control shell
+src/core/          spawn, supervisor, pty, privileges, command API
+src/log/           logger, syslog, webhook
+src/shell/         readline control shell, raw console
 src/ipc/           daemon, client, pidfile, UNIX socket
 configs/           example configuration files
 docs/              architecture documentation
 ```
 
-Shared core objects are linked into `taskmaster` and `taskmasterd`. The shell is linked only into `taskmaster`. The daemon code is linked only into `taskmasterd`. The client links `Config` and its own socket code.
+Shared core objects are linked into `taskmaster` and `taskmasterd`. The shell is linked only into `taskmaster`. The daemon code is linked only into `taskmasterd`. The client links `Config`, `Console`, and its own socket code.
 
 ```mermaid
 flowchart TB
@@ -176,6 +176,9 @@ The config format is YAML. A file must contain a non-empty `programs` map. Globa
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `logfile` | `taskmaster.log` | Supervisor event log |
+| `loglevel` | `info` | `debug`, `info`, `warn`, or `error` |
+| `syslog` | `false` | Also send log events to syslog |
+| `webhook` | unset | `http://` URL for failure alerts |
 | `sockfile` | `/tmp/taskmaster.sock` | UNIX socket used by `taskmasterd` |
 | `pidfile` | `/tmp/taskmaster.pid` | Daemon pid file |
 | `user` | unset | User the supervisor switches to on launch |
@@ -198,6 +201,7 @@ The config format is YAML. A file must contain a non-empty `programs` map. Globa
 | `workingdir` | empty | Directory to `chdir` into before exec |
 | `user` | unset | User the child process switches to |
 | `umask` | unset | Octal umask, preferably quoted as `"022"` |
+| `pty` | `false` | Run the program on a pseudo-terminal |
 
 `cmd` is **not** run through `/bin/sh`. The loader splits the string on spaces, honoring single and double quotes. That is why a command that needs shell syntax must name the shell explicitly.
 
@@ -288,6 +292,23 @@ flowchart TD
   Each -->|no| Refuse[refuse to start]
   Each -->|yes| Root[supervisor stays root]
   Root --> Child[each child switches to its own user]
+```
+
+### 5.2 Pseudo-terminal processes
+
+With `pty: true`, the parent opens a pseudo-terminal pair before `fork`. The child calls `setsid()`, takes the slave side as its controlling terminal, and uses it for stdin, stdout, and stderr. The supervisor keeps the master side, polls it in the event loop, writes the output to the `stdout` file when one is set, and keeps the last 64 KiB as scrollback. `stderr` shares the same terminal in this mode.
+
+```mermaid
+flowchart LR
+  Console[UserConsole] -->|input| Sup[Supervisor]
+  Sup -->|write| Master[PtyMaster]
+  Master --> Slave[PtySlave]
+  Slave --> Child[ChildProcess]
+  Child --> Slave
+  Master -->|read| Sup
+  Sup --> Out[stdout file]
+  Sup --> Back[scrollback]
+  Sup -->|output while attached| Console
 ```
 
 ## 6. Process states
@@ -419,11 +440,12 @@ Handled signals:
 | `SIGCHLD` | Reap children and apply exit policy |
 | `SIGHUP` | Reload the configuration file |
 | `SIGTERM` | Request shutdown |
+| `SIGUSR2` | Reopen the log file |
 | `SIGINT` | Ignored after startup, so `Ctrl-C` does not kill the supervisor |
 
 Each loop iteration also runs `tick()`:
 
-1. `reapChildren()` with `waitpid(-1, WNOHANG)`
+1. `drainPtys()` reads pending pseudo-terminal output, then `reapChildren()` with `waitpid(-1, WNOHANG)`
 2. promote `STARTING` to `RUNNING` when `starttime` has elapsed
 3. retry or fail `BACKOFF` instances
 4. send `SIGKILL` to overdue `STOPPING` instances
@@ -473,6 +495,7 @@ Spawn fields, which force a restart of that program:
 - `workingdir`
 - `user`
 - `umask`
+- `pty`
 - `stdout` / `stderr`
 
 Monitor fields, which do not kill a live process:
@@ -510,6 +533,7 @@ Local shell input, `taskmasterctl` input, and raw socket input all go through `e
 | `start <name\|all>` | Start stopped, exited, or fatal instances; reset the retry counter |
 | `stop <name\|all>` | Gracefully stop matching instances and wait until they are gone |
 | `restart <name\|all>` | `stop` followed by `start` |
+| `attach <name>` / `fg <name>` | Connect the console to one running pty process |
 | `reload` | Reload the config file |
 | `shutdown` / `quit` / `exit` | Stop Taskmaster and every child |
 | `help [command]` | List commands or describe one command |
@@ -529,6 +553,33 @@ printf 'status\nshutdown\n' | ./taskmaster configs/demo.yaml
 ```
 
 EOF on stdin shuts the foreground supervisor down.
+
+### 11.1 Attach and detach
+
+`attach` puts the user's terminal in raw mode, replays the scrollback, and then forwards bytes in both directions. `Ctrl-]` detaches, restores the terminal, and returns to the shell prompt. The process keeps running. If the process exits while attached, the session ends on its own.
+
+Only one console can be attached at a time. A name that matches several instances is rejected with the list of instance names.
+
+Over the socket, `taskmasterd` answers a successful `attach` with the line `<<ATTACH>>` and then streams raw bytes. `taskmasterctl` ends the session by closing its side of the connection and reconnects for the next command.
+
+```mermaid
+sequenceDiagram
+  participant User as User
+  participant Ctl as taskmasterctl
+  participant D as taskmasterd
+  participant P as PtyProcess
+  User->>Ctl: attach console
+  Ctl->>D: attach console
+  D-->>Ctl: ATTACH marker and scrollback
+  User->>Ctl: keystrokes
+  Ctl->>D: raw bytes
+  D->>P: write to pty
+  P-->>D: output
+  D-->>Ctl: raw bytes
+  User->>Ctl: Ctrl-]
+  Ctl->>D: close connection
+  D->>D: detach
+```
 
 ## 12. Daemon IPC protocol
 
@@ -590,6 +641,26 @@ Logged events include config load, start, `RUNNING`, unexpected death, `BACKOFF`
 
 The file is flushed after every write so a crash still leaves a usable trail.
 
+`loglevel` selects the minimum level: `debug`, `info`, `warn`, or `error`. `debug` adds received commands and signals. `BACKOFF` and the delayed `SIGKILL` are logged as `WARN`. A reload applies a new `loglevel`.
+
+`SIGUSR2` reopens `logfile`. If the new file cannot be opened, the old one stays in use.
+
+`syslog: true` also sends each event to syslog with the `taskmaster` identifier and the `daemon` facility.
+
+`webhook` sends an HTTP `POST` with a JSON body on an unexpected death after `RUNNING` and on `FATAL`. The request runs in a short-lived child process with a 5 second limit, so a slow receiver does not block the supervisor.
+
+```json
+{"event":"fatal","process":"flaky","status":1}
+```
+
+```mermaid
+flowchart LR
+  Event[SupervisorEvent] --> Level{level enabled?}
+  Level -->|yes| File[logfile]
+  Level -->|yes| Syslog[syslog if enabled]
+  Failure[unexpected death or FATAL] --> Hook[HTTP POST to webhook]
+```
+
 ## 14. Example configs
 
 The `configs/` directory contains ready-made files:
@@ -604,6 +675,9 @@ The `configs/` directory contains ready-made files:
 | `configs/reload-a.yaml` / `reload-b.yaml` | Reload that keeps the `keep` pid |
 | `configs/user-global.yaml` | Supervisor drops to `nobody` when started as root |
 | `configs/user-programs.yaml` | Each program runs as its own user when started as root |
+| `configs/attach.yaml` | Attach to a shell and to named instances |
+| `configs/reporting.yaml` | Debug logs, syslog, and webhook alerts |
+| `configs/full.yaml` | Daemon, privilege drop, attach, and reporting together |
 
 Reload check:
 

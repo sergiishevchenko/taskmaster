@@ -83,6 +83,7 @@ The same commands work in `taskmaster`, `taskmasterctl`, and over the daemon soc
 | `start <name\|all>` | Start stopped, exited, or fatal instances |
 | `stop <name\|all>` | Stop matching instances and wait until they are gone |
 | `restart <name\|all>` | Stop, then start |
+| `attach <name>` / `fg <name>` | Connect the console to a process started with `pty: true` |
 | `reload` | Reload the config file used at launch |
 | `shutdown` / `quit` / `exit` | Stop the supervisor and every child |
 | `help [command]` | List commands or describe one command |
@@ -97,6 +98,7 @@ The interactive shells support readline editing, history, and completion. The fi
 | --- | --- |
 | `SIGHUP` | Reload the configuration without restarting unchanged programs |
 | `SIGTERM` | Stop the supervisor and every child |
+| `SIGUSR2` | Reopen the log file, for example after rotating it |
 | `SIGINT` | Ignored by the supervisor after startup |
 
 Reload can also be requested with the `reload` command.
@@ -110,6 +112,9 @@ The config is YAML. It must contain a non-empty `programs` map. Global keys are 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `logfile` | `taskmaster.log` | Supervisor event log |
+| `loglevel` | `info` | `debug`, `info`, `warn`, or `error` |
+| `syslog` | `false` | Also send log events to syslog |
+| `webhook` | unset | `http://` URL that receives failure alerts |
 | `sockfile` | `/tmp/taskmaster.sock` | UNIX socket used by `taskmasterd` |
 | `pidfile` | `/tmp/taskmaster.pid` | Daemon pid file |
 | `user` | unset | User the supervisor switches to on launch |
@@ -132,6 +137,7 @@ The config is YAML. It must contain a non-empty `programs` map. Global keys are 
 | `workingdir` | empty | Directory to enter before exec |
 | `user` | unset | User the program runs as |
 | `umask` | unset | Octal umask, preferably quoted as `"022"` |
+| `pty` | `false` | Run the program on a pseudo-terminal so it can be attached |
 
 `cmd` is not run through `/bin/sh`. Quotes are honored, so a command that needs shell syntax must name the shell explicitly.
 
@@ -144,7 +150,7 @@ An invalid config at launch aborts startup. An invalid config on reload is rejec
 ### Reload behavior
 
 - A program missing from the new file is stopped and removed.
-- If spawn fields changed (`cmd`, `numprocs`, `env`, `workingdir`, `user`, `umask`, `stdout`, `stderr`), that program is restarted.
+- If spawn fields changed (`cmd`, `numprocs`, `env`, `workingdir`, `user`, `umask`, `pty`, `stdout`, `stderr`), that program is restarted.
 - If only monitor fields changed (`autostart`, `autorestart`, `exitcodes`, `starttime`, `startretries`, `stopsignal`, `stoptime`), live processes keep their pids.
 - A new program is added and started when `autostart` is true.
 
@@ -165,6 +171,18 @@ sudo ./taskmasterctl configs/user-global.yaml shutdown
 ```
 
 Without root, configs that do not set `user` work as usual.
+
+## Attach and detach
+
+A program with `pty: true` runs on a pseudo-terminal. `attach <name>` or `fg <name>` connects your console to it, and `Ctrl-]` detaches and leaves the process running in the background.
+
+```bash
+./taskmasterd configs/attach.yaml
+./taskmasterctl configs/attach.yaml attach console
+./taskmasterctl configs/attach.yaml attach echo:01
+```
+
+Attaching replays the recent output of the process. If `stdout` is a file, the terminal output is also written there. Programs with several instances need an instance name such as `echo:01`. One console can be attached at a time.
 
 ## Process states
 
@@ -189,6 +207,16 @@ Lifecycle events are appended to `logfile`. Each line has a local timestamp, a l
 ```
 2026-12-27 11:11:47 INFO started sleeper pid=74295
 2026-12-27 11:11:47 ERROR unexpected death flaky before starttime
+```
+
+`loglevel` filters events. `debug` adds received commands and signals. `SIGUSR2` reopens the log file.
+
+`syslog: true` copies every logged event to syslog under the `taskmaster` name.
+
+`webhook` receives an HTTP `POST` with a JSON body when a running process dies unexpectedly or when a process enters `FATAL`:
+
+```json
+{"event":"unexpected_death","process":"worker","status":137}
 ```
 
 ## Example
@@ -226,6 +254,9 @@ programs:
 - `configs/reload-a.yaml` and `configs/reload-b.yaml` — reload that keeps the `keep` pid
 - `configs/user-global.yaml` — supervisor drops to `nobody` when started as root
 - `configs/user-programs.yaml` — each program runs as its own user when started as root
+- `configs/attach.yaml` — attach to a shell and to named instances
+- `configs/reporting.yaml` — debug logs, syslog, and webhook alerts on port 8080
+- `configs/full.yaml` — daemon, privilege drop, attach, and reporting together when started as root
 
 Reload check:
 

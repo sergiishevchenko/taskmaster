@@ -117,15 +117,15 @@ src/main.cpp       точка входа foreground
 src/main_daemon.cpp точка входа демона
 src/main_ctl.cpp   точка входа клиента
 src/config/        загрузка и проверка YAML
-src/core/          spawn, supervisor, command API
-src/log/           файловый логгер
-src/shell/         readline control shell
+src/core/          spawn, supervisor, pty, привилегии, command API
+src/log/           логгер, syslog, webhook
+src/shell/         readline control shell, raw-консоль
 src/ipc/           демон, клиент, pidfile, UNIX socket
 configs/           примеры конфигурации
 docs/              документация по архитектуре
 ```
 
-Общее ядро линкуется в `taskmaster` и `taskmasterd`. Shell линкуется только в `taskmaster`. Код демона линкуется только в `taskmasterd`. Клиент линкует `Config` и свой код сокета.
+Общее ядро линкуется в `taskmaster` и `taskmasterd`. Shell линкуется только в `taskmaster`. Код демона линкуется только в `taskmasterd`. Клиент линкует `Config`, `Console` и свой код сокета.
 
 ```mermaid
 flowchart TB
@@ -176,6 +176,9 @@ flowchart TB
 | Ключ | По умолчанию | Смысл |
 | --- | --- | --- |
 | `logfile` | `taskmaster.log` | Лог событий supervisor |
+| `loglevel` | `info` | `debug`, `info`, `warn` или `error` |
+| `syslog` | `false` | Дублировать события лога в syslog |
+| `webhook` | не задан | URL `http://` для уведомлений о сбоях |
 | `sockfile` | `/tmp/taskmaster.sock` | UNIX-сокет для `taskmasterd` |
 | `pidfile` | `/tmp/taskmaster.pid` | Файл с pid демона |
 | `user` | не задан | Пользователь, на которого переключается supervisor при запуске |
@@ -198,6 +201,7 @@ flowchart TB
 | `workingdir` | пусто | Каталог для `chdir` перед exec |
 | `user` | не задан | Пользователь, на которого переключается дочерний процесс |
 | `umask` | не задан | Восьмеричный umask, лучше в кавычках: `"022"` |
+| `pty` | `false` | Запускать программу в псевдотерминале |
 
 `cmd` **не** запускается через `/bin/sh`. Загрузчик режет строку по пробелам, учитывая одинарные и двойные кавычки. Поэтому команде с синтаксисом shell нужно явно указать shell.
 
@@ -288,6 +292,23 @@ flowchart TD
   Each -->|no| Refuse[refuse to start]
   Each -->|yes| Root[supervisor stays root]
   Root --> Child[each child switches to its own user]
+```
+
+### 5.2 Процессы в псевдотерминале
+
+При `pty: true` родитель открывает пару псевдотерминала до `fork`. Ребёнок вызывает `setsid()`, делает slave-сторону своим управляющим терминалом и подключает к ней stdin, stdout и stderr. Supervisor держит master-сторону, опрашивает её в цикле событий, пишет вывод в файл `stdout`, если он задан, и хранит последние 64 КиБ как scrollback. В этом режиме `stderr` идёт в тот же терминал.
+
+```mermaid
+flowchart LR
+  Console[UserConsole] -->|input| Sup[Supervisor]
+  Sup -->|write| Master[PtyMaster]
+  Master --> Slave[PtySlave]
+  Slave --> Child[ChildProcess]
+  Child --> Slave
+  Master -->|read| Sup
+  Sup --> Out[stdout file]
+  Sup --> Back[scrollback]
+  Sup -->|output while attached| Console
 ```
 
 ## 6. Состояния процесса
@@ -419,11 +440,12 @@ sequenceDiagram
 | `SIGCHLD` | Reap детей и применить политику выхода |
 | `SIGHUP` | Перечитать конфигурационный файл |
 | `SIGTERM` | Запросить shutdown |
+| `SIGUSR2` | Переоткрыть файл лога |
 | `SIGINT` | После старта игнорируется, чтобы `Ctrl-C` не убивал supervisor |
 
 На каждой итерации цикла также вызывается `tick()`:
 
-1. `reapChildren()` через `waitpid(-1, WNOHANG)`
+1. `drainPtys()` читает накопившийся вывод псевдотерминалов, затем `reapChildren()` через `waitpid(-1, WNOHANG)`
 2. перевод `STARTING` в `RUNNING`, когда истёк `starttime`
 3. повтор или `FATAL` для инстансов в `BACKOFF`
 4. `SIGKILL` просроченным инстансам в `STOPPING`
@@ -473,6 +495,7 @@ Spawn-поля, из-за которых программа перезапуск
 - `workingdir`
 - `user`
 - `umask`
+- `pty`
 - `stdout` / `stderr`
 
 Monitor-поля, которые не убивают живой процесс:
@@ -510,6 +533,7 @@ flowchart TD
 | `start <name\|all>` | Запустить остановленные, exited или fatal инстансы; сбросить счётчик повторов |
 | `stop <name\|all>` | Мягко остановить совпавшие инстансы и дождаться их исчезновения |
 | `restart <name\|all>` | `stop`, затем `start` |
+| `attach <name>` / `fg <name>` | Подключить консоль к одному работающему pty-процессу |
 | `reload` | Перечитать конфиг |
 | `shutdown` / `quit` / `exit` | Остановить Taskmaster и всех детей |
 | `help [command]` | Список команд или описание одной команды |
@@ -529,6 +553,33 @@ printf 'status\nshutdown\n' | ./taskmaster configs/demo.yaml
 ```
 
 EOF на stdin останавливает foreground supervisor.
+
+### 11.1 Attach и detach
+
+`attach` переводит терминал пользователя в raw-режим, показывает scrollback и дальше передаёт байты в обе стороны. `Ctrl-]` отключает консоль, восстанавливает терминал и возвращает приглашение shell. Процесс продолжает работать. Если процесс завершается во время подключения, сессия заканчивается сама.
+
+Одновременно может быть подключена только одна консоль. Имя, которому соответствуют несколько инстансов, отвергается со списком имён инстансов.
+
+Через сокет `taskmasterd` отвечает на успешный `attach` строкой `<<ATTACH>>` и дальше передаёт сырые байты. `taskmasterctl` завершает сессию, закрывая свою сторону соединения, и переподключается для следующей команды.
+
+```mermaid
+sequenceDiagram
+  participant User as User
+  participant Ctl as taskmasterctl
+  participant D as taskmasterd
+  participant P as PtyProcess
+  User->>Ctl: attach console
+  Ctl->>D: attach console
+  D-->>Ctl: ATTACH marker and scrollback
+  User->>Ctl: keystrokes
+  Ctl->>D: raw bytes
+  D->>P: write to pty
+  P-->>D: output
+  D-->>Ctl: raw bytes
+  User->>Ctl: Ctrl-]
+  Ctl->>D: close connection
+  D->>D: detach
+```
 
 ## 12. IPC-протокол демона
 
@@ -590,6 +641,26 @@ sequenceDiagram
 
 Файл сбрасывается после каждой записи, поэтому даже при аварии остаётся полезный след.
 
+`loglevel` задаёт минимальный уровень: `debug`, `info`, `warn` или `error`. `debug` добавляет полученные команды и сигналы. `BACKOFF` и отложенный `SIGKILL` пишутся как `WARN`. Новый `loglevel` применяется при reload.
+
+`SIGUSR2` переоткрывает `logfile`. Если новый файл открыть не удалось, остаётся старый.
+
+`syslog: true` дополнительно отправляет каждое событие в syslog с идентификатором `taskmaster` и facility `daemon`.
+
+`webhook` отправляет HTTP `POST` с JSON при неожиданной смерти после `RUNNING` и при `FATAL`. Запрос выполняется в короткоживущем дочернем процессе с лимитом 5 секунд, поэтому медленный получатель не блокирует supervisor.
+
+```json
+{"event":"fatal","process":"flaky","status":1}
+```
+
+```mermaid
+flowchart LR
+  Event[SupervisorEvent] --> Level{level enabled?}
+  Level -->|yes| File[logfile]
+  Level -->|yes| Syslog[syslog if enabled]
+  Failure[unexpected death or FATAL] --> Hook[HTTP POST to webhook]
+```
+
 ## 14. Примеры конфигов
 
 В каталоге `configs/` лежат готовые файлы:
@@ -604,6 +675,9 @@ sequenceDiagram
 | `configs/reload-a.yaml` / `reload-b.yaml` | Reload, при котором pid `keep` сохраняется |
 | `configs/user-global.yaml` | Supervisor переключается на `nobody` при запуске от root |
 | `configs/user-programs.yaml` | Каждая программа работает от своего пользователя при запуске от root |
+| `configs/attach.yaml` | Подключение к shell и к отдельным инстансам |
+| `configs/reporting.yaml` | Отладочные логи, syslog и webhook-уведомления |
+| `configs/full.yaml` | Демон, сброс привилегий, attach и уведомления вместе |
 
 Проверка reload:
 
