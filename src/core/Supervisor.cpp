@@ -776,7 +776,7 @@ std::string	Supervisor::statusText(const std::vector<std::string> &names) const
 			minutes = (uptime % 3600) / 60;
 			seconds = uptime % 60;
 			out << "pid " << process.pid << ", uptime "
-				<< hours << ":" << std::setw(2) << std::setfill('0') << minutes
+				<< hours << ":" << std::right << std::setw(2) << std::setfill('0') << minutes
 				<< ":" << std::setw(2) << seconds << std::setfill(' ');
 		}
 		out << "\n";

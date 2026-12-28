@@ -83,6 +83,7 @@ static void	applyChildSetup(const ProgramConfig &program, int slave)
 	}
 	if (!program.pty)
 	{
+		redirectFd("", true, STDIN_FILENO);
 		redirectFd(program.stdout_path, program.stdout_discard, STDOUT_FILENO);
 		redirectFd(program.stderr_path, program.stderr_discard, STDERR_FILENO);
 	}
