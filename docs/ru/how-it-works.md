@@ -84,7 +84,7 @@ flowchart TB
 
 Последовательность запуска:
 
-1. Конфиг загружается и лог открывается ещё до daemonize, чтобы ошибки старта были видны в терминале.
+1. Конфиг загружается, лог открывается и `pidfile` блокируется ещё до daemonize, чтобы ошибки старта были видны в терминале. Второй `taskmasterd` с тем же `pidfile` или `sockfile` не запустится.
 2. Если нет флага `-n`: double-fork, `setsid()`, stdin/stdout/stderr перенаправляются в `/dev/null`.
 3. Pid демона пишется в `pidfile` (по умолчанию `/tmp/taskmaster.pid`).
 4. Создаётся UNIX stream socket по пути `sockfile` (по умолчанию `/tmp/taskmaster.sock`, права `0660`).
@@ -207,11 +207,11 @@ flowchart TB
 
 `autorestart` также принимает `true` как `always` и `false` как `never`.
 
-`stopsignal` принимает число, `TERM`, `SIGTERM` и другие обычные имена: `KILL`, `INT`, `QUIT`, `HUP`, `USR1`, `USR2`.
+`stopsignal` принимает номер сигнала или стандартное имя с префиксом `SIG` либо без него, например `TERM`, `SIGTERM`, `HUP` или `ALRM`.
 
 Если `numprocs` равен 1, имя инстанса совпадает с именем программы. Если `numprocs` больше 1, инстансы называются `program:00`, `program:01` и так далее.
 
-Невалидный конфиг при запуске останавливает старт. Невалидный конфиг при reload отвергается целиком: уже запущенные процессы остаются как есть.
+Неизвестные ключи считаются ошибкой. Невалидный конфиг при запуске останавливает старт. Невалидный конфиг при reload отвергается целиком: уже запущенные процессы остаются как есть.
 
 Пример:
 
@@ -267,7 +267,7 @@ sequenceDiagram
 1. Стать лидером новой process group. Сигналы остановки и убийства потом отправляются всей группе (`kill(-pid, signo)`), поэтому потомки ребёнка тоже получают сигнал.
 2. Вернуть обработчики по умолчанию для `SIGCHLD`, `SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`, `SIGPIPE`, `SIGUSR1`, `SIGUSR2`.
 3. Переключиться на `user` программы, если он задан, затем применить `workingdir`, `umask` и `env`.
-4. Перенаправить stdout и stderr в файл с append либо в `/dev/null`, если вывод отбрасывается. Прямой redirect не даёт большому потоку вывода заполнить pipe и заблокировать ребёнка.
+4. Подключить stdin к `/dev/null`. Перенаправить stdout и stderr в файл с append либо в `/dev/null`, если вывод отбрасывается. Прямой redirect не даёт большому потоку вывода заполнить pipe и заблокировать ребёнка.
 5. Закрыть унаследованные дескрипторы с 3 по 255.
 6. Вызвать `execvp()`. Если exec не удался, ребёнок выходит со статусом 127; если это случилось до `starttime`, supervisor считает старт неудачным.
 
@@ -335,6 +335,7 @@ stateDiagram-v2
   BACKOFF --> FATAL: retries exhausted
   RUNNING --> EXITED: process died
   EXITED --> STARTING: autorestart
+  EXITED --> BACKOFF: exited within one second
   RUNNING --> STOPPING: stop request
   STARTING --> STOPPING: stop request
   STOPPING --> STOPPED: process exited
@@ -379,7 +380,9 @@ stateDiagram-v2
 
 Ручная остановка ставит `stop_requested`. Такой выход становится `STOPPED` и не вызывает autorestart.
 
-Autorestart после успешного `RUNNING` не зависит от `startretries`. `startretries` ограничивает только неудачные старты.
+Autorestart после успешного `RUNNING` не зависит от `startretries`. `startretries` ограничивает только неудачные старты. Если процесс прожил меньше секунды, автоматический перезапуск ждёт одну секунду в `BACKOFF`.
+
+Когда процесс завершается, оставшиеся в его process group потомки убиваются сигналом `SIGKILL`.
 
 ```mermaid
 flowchart TD

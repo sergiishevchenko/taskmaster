@@ -57,7 +57,7 @@ printf 'status\nshutdown\n' | ./taskmaster configs/demo.yaml
 ./taskmasterctl configs/demo.yaml
 ```
 
-`taskmasterd` daemonizes, writes its pid to `pidfile`, and listens on `sockfile`. Startup errors are printed before daemonize, then stdin/stdout/stderr go to `/dev/null`. Events continue to go to `logfile`.
+`taskmasterd` daemonizes, writes its pid to `pidfile`, and listens on `sockfile`. Startup errors are printed before daemonize, then stdin/stdout/stderr go to `/dev/null`. Events continue to go to `logfile`. A second `taskmasterd` using the same `pidfile` or `sockfile` refuses to start.
 
 `taskmasterd -n` keeps the daemon in the foreground for debugging. It still writes the pidfile, opens the socket, and accepts `taskmasterctl`.
 
@@ -143,9 +143,11 @@ The config is YAML. It must contain a non-empty `programs` map. Global keys are 
 
 `autorestart` also accepts `true` as `always` and `false` as `never`.
 
+`stopsignal` accepts a signal number or a standard signal name with or without the `SIG` prefix, such as `TERM`, `SIGTERM`, `HUP`, or `ALRM`.
+
 If `numprocs` is 1, the instance name is the program name. If `numprocs` is greater than 1, instances are named `program:00`, `program:01`, and so on.
 
-An invalid config at launch aborts startup. An invalid config on reload is rejected as a whole: running processes stay as they are.
+Unknown keys are treated as errors. An invalid config at launch aborts startup. An invalid config on reload is rejected as a whole: running processes stay as they are.
 
 ### Reload behavior
 
@@ -196,9 +198,9 @@ Attaching replays the recent output of the process. If `stdout` is a file, the t
 | `EXITED` | Died after a successful start and is not being restarted |
 | `FATAL` | Could not be started after `startretries` |
 
-A process that dies during `STARTING` is retried with a growing delay. After a successful `RUNNING` period, restart depends on `autorestart` and `exitcodes`. A manual `stop` does not trigger autorestart.
+A process that dies during `STARTING` is retried with a growing delay. After a successful `RUNNING` period, restart depends on `autorestart` and `exitcodes`. A manual `stop` does not trigger autorestart. If a process lived less than one second, its automatic restart waits one second in `BACKOFF`.
 
-`stop` sends `stopsignal` to the process group, waits `stoptime`, then sends `SIGKILL`.
+`stop` sends `stopsignal` to the process group, waits `stoptime`, then sends `SIGKILL`. When a process exits, any descendants left in its process group are killed with `SIGKILL`.
 
 ## Logging
 

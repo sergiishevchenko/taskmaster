@@ -84,7 +84,7 @@ The process stays in the foreground. `Ctrl-C` does not stop it, because `SIGINT`
 
 Startup sequence:
 
-1. Load config and open the log while still attached to the terminal, so startup errors remain visible.
+1. Load config, open the log, and lock `pidfile` while still attached to the terminal, so startup errors remain visible. A second `taskmasterd` using the same `pidfile` or `sockfile` refuses to start.
 2. Unless `-n` is given, double-fork, `setsid()`, and redirect stdin/stdout/stderr to `/dev/null`.
 3. Write the daemon pid to `pidfile` (default `/tmp/taskmaster.pid`).
 4. Bind a UNIX stream socket at `sockfile` (default `/tmp/taskmaster.sock`, mode `0660`).
@@ -207,11 +207,11 @@ The config format is YAML. A file must contain a non-empty `programs` map. Globa
 
 `autorestart` also accepts `true` as `always` and `false` as `never`.
 
-`stopsignal` accepts a number, `TERM`, `SIGTERM`, and the other common names `KILL`, `INT`, `QUIT`, `HUP`, `USR1`, `USR2`.
+`stopsignal` accepts a signal number or a standard signal name with or without the `SIG` prefix, such as `TERM`, `SIGTERM`, `HUP`, or `ALRM`.
 
 If `numprocs` is 1, the instance name is the program name. If `numprocs` is greater than 1, instances are named `program:00`, `program:01`, and so on.
 
-An invalid config at launch aborts startup. An invalid config on reload is rejected as a whole: running processes stay as they are.
+Unknown keys are treated as errors. An invalid config at launch aborts startup. An invalid config on reload is rejected as a whole: running processes stay as they are.
 
 Example:
 
@@ -267,7 +267,7 @@ Child setup, in order:
 1. Become leader of a new process group. Stop and kill signals are later sent to the whole group (`kill(-pid, signo)`), so descendants started by the child are included.
 2. Restore default handlers for `SIGCHLD`, `SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`, `SIGPIPE`, `SIGUSR1`, `SIGUSR2`.
 3. Switch to the program `user` when set, then apply `workingdir`, `umask`, and `env`.
-4. Redirect stdout and stderr to a file opened with append, or to `/dev/null` when discarded. Direct redirection keeps a flood of output from filling a pipe and blocking the child.
+4. Connect stdin to `/dev/null`. Redirect stdout and stderr to a file opened with append, or to `/dev/null` when discarded. Direct redirection keeps a flood of output from filling a pipe and blocking the child.
 5. Close inherited descriptors from 3 to 255.
 6. `execvp()`. If exec fails, the child exits with status 127, which the supervisor treats as a failed start if it happens before `starttime`.
 
@@ -335,6 +335,7 @@ stateDiagram-v2
   BACKOFF --> FATAL: retries exhausted
   RUNNING --> EXITED: process died
   EXITED --> STARTING: autorestart
+  EXITED --> BACKOFF: exited within one second
   RUNNING --> STOPPING: stop request
   STARTING --> STOPPING: stop request
   STOPPING --> STOPPED: process exited
@@ -379,7 +380,9 @@ A death caused by a signal is stored as `128 + signal`. That value is usually no
 
 A manual stop sets `stop_requested`. That exit becomes `STOPPED` and does not autorestart.
 
-Autorestart after a successful `RUNNING` period is independent of `startretries`. `startretries` only limits failed starts.
+Autorestart after a successful `RUNNING` period is independent of `startretries`. `startretries` only limits failed starts. If a process lived less than one second, its automatic restart waits one second in `BACKOFF`.
+
+When a process exits, any descendants left in its process group are killed with `SIGKILL`.
 
 ```mermaid
 flowchart TD
