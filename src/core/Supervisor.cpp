@@ -362,6 +362,8 @@ void	Supervisor::signalGroup(const Process &process, int signo)
 
 void	Supervisor::beginStop(Process &process)
 {
+	if (process.alive && process.state == ProcessState::Stopping)
+		return ;
 	process.stop_requested = true;
 	if (!process.alive)
 	{
@@ -619,18 +621,31 @@ void	Supervisor::applyPendingAdds(void)
 
 void	Supervisor::applyReload(const Config &next)
 {
-	_pending_adds.clear();
-	_pending_starts.clear();
+	std::vector<ProgramConfig>	previous_adds;
+	std::vector<bool>			previous_starts;
+
+	previous_adds.swap(_pending_adds);
+	previous_starts.swap(_pending_starts);
 	for (std::size_t i = 0; i < _config.programs.size(); ++i)
 	{
 		const ProgramConfig	*updated;
 		bool				was_active;
+		std::size_t			pending;
 
 		updated = findProgram(next, _config.programs[i].name);
 		if (!updated)
 		{
 			_logger.info("reload removed " + _config.programs[i].name);
 			removeProgram(_config.programs[i].name);
+			continue ;
+		}
+		pending = 0;
+		while (pending < previous_adds.size() && previous_adds[pending].name != updated->name)
+			++pending;
+		if (pending < previous_adds.size())
+		{
+			was_active = previous_starts[pending];
+			queueProgramAdd(*updated, updated->autostart || was_active);
 			continue ;
 		}
 		if (spawnChanged(_config.programs[i], *updated))
